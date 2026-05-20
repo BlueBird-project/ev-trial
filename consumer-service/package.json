@@ -1,0 +1,18 @@
+{
+  "name": "bluebirdp7-consumer",
+  "version": "1.0.0",
+  "description": "Consumer para procesar eventos OCPP de RabbitMQ",
+  "main": "consumer.js",
+  "scripts": {
+    "start": "node consumer.js",
+    "dev": "nodemon consumer.js"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.3",
+    "mysql2": "^3.6.5",
+    "dotenv": "^16.3.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.1"
+  }
+}

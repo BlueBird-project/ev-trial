@@ -1,0 +1,11 @@
+{
+  "name": "qr-code-gen",
+  "version": "1.0.0",
+  "description": "Genera los 4 QR codes para los cargadores EV",
+  "scripts": {
+    "generate": "node generate-qr.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}
