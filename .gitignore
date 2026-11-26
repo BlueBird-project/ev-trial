@@ -13,6 +13,12 @@ dist-ssr
 *.local
 .env
 
+# Secretos MQTT del sandbox EWH (mqtt-bridge) - nunca versionar
+mqtt-bridge/secrets/*.txt
+
+# Secretos SMTP reales (email-notifications, Modo B local_real_smtp_test) - nunca versionar
+email-notifications/secrets/*.txt
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

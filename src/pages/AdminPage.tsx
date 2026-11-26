@@ -240,6 +240,12 @@ export default function AdminPage() {
                 🔄 Refresh
               </button>
               <Link
+                to="/admin/integration-monitor"
+                className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 transition"
+              >
+                📡 Integration Monitor
+              </Link>
+              <Link
                 to="/"
                 className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-semibold hover:bg-gray-300 transition"
               >

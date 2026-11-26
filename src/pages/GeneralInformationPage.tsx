@@ -61,7 +61,8 @@ export default function GeneralInformationPage() {
   async function handleDirectPayment() {
     try {
       const chargePointId = sessionStorage.getItem('chargePointId') || 'charger-1';
-      const response = await axios.post(`${API_URL}/sessions/direct-payment`, { chargePointId });
+      const qrScannedAt = sessionStorage.getItem('qrScannedAt') || null;
+      const response = await axios.post(`${API_URL}/sessions/direct-payment`, { chargePointId, qrScannedAt });
       const { sessionId } = response.data;
 
       sessionStorage.setItem('sessionId', sessionId);

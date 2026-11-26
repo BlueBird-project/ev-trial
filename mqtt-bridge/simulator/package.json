@@ -1,0 +1,13 @@
+{
+  "name": "ocpp-manager-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Simulador de eventos del OCPP Manager (solo para pruebas locales contra mosquitto-local)",
+  "main": "simulate.js",
+  "scripts": {
+    "simulate": "node simulate.js"
+  },
+  "dependencies": {
+    "mqtt": "^5.10.1"
+  }
+}

@@ -1,0 +1,34 @@
+# Plantilla de Caddyfile para HTTPS (FASE 5, petición Eduardo 25/11/2026). NO se activa por
+# defecto: requiere un dominio real apuntando al servidor y la variable PUBLIC_DOMAIN en tu .env.
+#
+# Uso:
+#   1. Copia este archivo a Caddyfile (sin .example) y sustituye {$PUBLIC_DOMAIN} si prefieres un
+#      valor fijo, o deja la variable y defínela en tu .env.
+#   2. Asegúrate de que el dominio resuelve por DNS a este servidor y que los puertos 80/443 están
+#      abiertos (80 es necesario para la validación HTTP-01 de Let's Encrypt).
+#   3. docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
+#
+# Caddy gestiona el certificado TLS automáticamente (Let's Encrypt) mientras el dominio sea
+# alcanzable públicamente. NO genera certificados para dominios que no controles (nunca
+# "github.io" ni dominios ajenos): necesitas tu propio dominio autorizado.
+#
+# Si EWH ya tiene su propio reverse proxy (Nginx/Traefik/Caddy), esta plantilla puede adaptarse
+# fácilmente a ese formato, o puede omitirse por completo y dejar que la infraestructura de EWH
+# termine el TLS, reenviando en HTTP plano solo dentro de su red interna/privada.
+
+{$PUBLIC_DOMAIN} {
+	# Frontend (React/Vite) — todo lo que no sea /api va aquí.
+	reverse_proxy /* frontend:5173
+
+	# Backend API (incluye Integration Monitor y el resto de rutas /api/admin/*).
+	handle /api/* {
+		reverse_proxy backend:3001
+	}
+
+	# Cabeceras de seguridad básicas (TLS ya lo gestiona Caddy; esto refuerza el resto).
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+	}
+}

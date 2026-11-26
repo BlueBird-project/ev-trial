@@ -10,6 +10,13 @@ import SocBatteryPage from './pages/SocBatteryPage';
 import PaymentPage from './pages/PaymentPage';
 import ChargingSuccessPage from './pages/ChargingSucessPage';
 import AdminPage from './pages/AdminPage';
+import IntegrationMonitorPage from './pages/IntegrationMonitorPage';
+import EmailTemplatesPage from './pages/EmailTemplatesPage';
+import EventMappingsPage from './pages/EventMappingsPage';
+import SendTestEmailPage from './pages/SendTestEmailPage';
+import SmtpSettingsPage from './pages/SmtpSettingsPage';
+import ChargerManagementPage from './pages/ChargerManagementPage';
+import BluebirdChargerPage from './pages/BluebirdChargerPage';
 import NotFoundPage from './pages/NotFoundPage';
 
 function App() {
@@ -27,6 +34,9 @@ function App() {
         
         {/* QR handler to initialize experiment session */}
         <Route path="/qr/:chargePointId" element={<QRHandler />} />
+
+        {/* Charger Management (petición Eduardo/Jorit 26/11/2026): URL pública dinámica por hash de cargador */}
+        <Route path="/bluebird/:chargerHash" element={<BluebirdChargerPage />} />
         
         {/* Demo home page */}
         <Route path="/home" element={<HomePage />} />
@@ -45,6 +55,18 @@ function App() {
         
         {/* Admin dashboard */}
         <Route path="/admin" element={<AdminPage />} />
+
+        {/* Integration Monitor: OCPP/MQTT pipeline observability + controlled local demo */}
+        <Route path="/admin/integration-monitor" element={<IntegrationMonitorPage />} />
+
+        {/* Email notifications admin suite (templates, event mappings, manual test sends, SMTP status) */}
+        <Route path="/admin/email-templates" element={<EmailTemplatesPage />} />
+        <Route path="/admin/event-mappings" element={<EventMappingsPage />} />
+        <Route path="/admin/send-test-email" element={<SendTestEmailPage />} />
+        <Route path="/admin/smtp-settings" element={<SmtpSettingsPage />} />
+
+        {/* Charger Management: hotels/chargers/connectors + QR identifiers */}
+        <Route path="/admin/charger-management" element={<ChargerManagementPage />} />
 
         {/* 404 catch-all */}
         <Route path="*" element={<NotFoundPage />} />

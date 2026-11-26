@@ -1,0 +1,13 @@
+{
+  "name": "ev-trial-e2e-tests",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fase 8: pruebas E2E automatizadas contra el entorno local (mosquitto-local + mqtt-bridge + ocpp-consumer + MySQL)",
+  "scripts": {
+    "test": "node e2e-test.js"
+  },
+  "dependencies": {
+    "mqtt": "^5.10.1",
+    "mysql2": "^3.6.5"
+  }
+}

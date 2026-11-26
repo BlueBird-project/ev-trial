@@ -15,6 +15,30 @@ export default function PaymentPage() {
   const { lang } = useLanguage();
   const t = translations.payment;
 
+  // Captura OPCIONAL de email, EXCLUSIVAMENTE en estado de componente (RAM del navegador): nunca
+  // localStorage/sessionStorage/IndexedDB, y nunca se incluye en el JSON de user_events ni en las
+  // exportaciones administrativas. Se descarta en cuanto el componente se desmonta.
+  const [notifyEmail, setNotifyEmail] = useState('');
+  const [notifyConsent, setNotifyConsent] = useState(false);
+  const [notifyEmailError, setNotifyEmailError] = useState('');
+  const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  async function registerEmailNotificationIfRequested() {
+    if (!notifyConsent || !notifyEmail.trim()) return;
+    if (!EMAIL_REGEX.test(notifyEmail.trim())) {
+      setNotifyEmailError(t.emailOptInInvalid[lang]);
+      throw new Error('invalid_email');
+    }
+    try {
+      await axios.post(`${API_URL}/sessions/${sessionId}/email-notification`, {
+        email: notifyEmail.trim(),
+        consent: true,
+      });
+    } catch {
+      // Best-effort: un fallo al registrar el contacto de notificaciones nunca debe bloquear el pago.
+    }
+  }
+
   async function handleConfirmPayment() {
     if (!sessionId) {
       setErrorMessage(t.missingSession[lang]);
@@ -23,6 +47,14 @@ export default function PaymentPage() {
 
     setLoading(true);
     setErrorMessage('');
+    setNotifyEmailError('');
+
+    try {
+      await registerEmailNotificationIfRequested();
+    } catch {
+      setLoading(false);
+      return; // email inválido: se detiene aquí para que el conductor pueda corregirlo
+    }
 
     try {
       const chargerNumber = sessionStorage.getItem('chargerNumber');
@@ -98,6 +130,32 @@ export default function PaymentPage() {
                 </label>
               ))}
             </div>
+          </div>
+
+          <div className="mb-8 bg-gray-50 border border-gray-200 rounded-lg p-5">
+            <h3 className="text-base font-semibold text-gray-800 mb-2">{t.emailOptInTitle[lang]}</h3>
+            <p className="text-sm text-gray-600 mb-3">{t.emailOptInDescription[lang]}</p>
+            <input
+              type="email"
+              value={notifyEmail}
+              onChange={(e) => {
+                setNotifyEmail(e.target.value);
+                setNotifyEmailError('');
+              }}
+              placeholder={t.emailOptInPlaceholder[lang]}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm mb-3"
+              autoComplete="off"
+            />
+            <label className="flex items-start gap-2 text-sm text-gray-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyConsent}
+                onChange={(e) => setNotifyConsent(e.target.checked)}
+                className="mt-0.5 w-4 h-4"
+              />
+              <span>{t.emailOptInConsent[lang]}</span>
+            </label>
+            {notifyEmailError && <p className="text-xs text-red-600 mt-2">{notifyEmailError}</p>}
           </div>
 
           <button

@@ -73,6 +73,7 @@ export default function MessagePage() {
     const experimentalGroup = sessionStorage.getItem('experimentalGroup') || '';
     const userPreference = sessionStorage.getItem('userPreference') || null;
     const identityType = sessionStorage.getItem('identity_type') || null;
+    const qrScannedAt = sessionStorage.getItem('qrScannedAt') || null;
 
     sessionStorage.setItem('durationRange', duration);
     sessionStorage.setItem('messageShown', safeVariant);
@@ -84,7 +85,8 @@ export default function MessagePage() {
         experimentalGroup,
         userPreference,
         identityType,
-        messageShown: safeVariant
+        messageShown: safeVariant,
+        qrScannedAt
       });
       return true;
     } catch (err) {

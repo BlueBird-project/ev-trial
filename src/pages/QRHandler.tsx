@@ -23,6 +23,8 @@ export default function QRHandler() {
     if (chargerNumber !== null) {
       sessionStorage.setItem('chargerNumber', String(chargerNumber));
     }
+    // Timestamp real de inicio de la encuesta (momento del escaneo), distinto de cuándo se confirma la decisión/pago.
+    sessionStorage.setItem('qrScannedAt', new Date().toISOString());
 
     navigate('/');
   }, [chargePointId, navigate]);

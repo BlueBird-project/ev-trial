@@ -1,0 +1,46 @@
+# Modo B — LOCAL REAL SMTP TEST (ver docs/ARCHITECTURE.md, Prioridad 3).
+#
+# Permite enviar un correo REAL de prueba (p. ej. a una cuenta Gmail propia autorizada) usando
+# Mosquitto LOCAL para simular los eventos OCPP (nunca el broker real de EWH) y un servidor SMTP
+# real para la entrega. DESHABILITADO por defecto: requiere activación deliberada del operador:
+#
+#   1. Copiar .env.example a .env en la raíz del repo y rellenar REAL_SMTP_* con tus propios datos
+#      (nunca los compartas ni los subas a git: .env ya está en .gitignore).
+#   2. Copiar email-notifications/secrets/real_smtp_password.txt.example a
+#      email-notifications/secrets/real_smtp_password.txt y poner tu contraseña/app-password real.
+#   3. Levantar el stack añadiendo ESTE archivo además de los otros dos:
+#      docker compose -f docker-compose.yml -f docker-compose.mqtt-local.yml -f docker-compose.local-real-smtp.yml up -d
+#
+# Salvaguardas (todas necesarias simultáneamente para que se envíe un correo real):
+#   - EMAIL_MODE=local_real_smtp_test.
+#   - EMAIL_DRY_RUN=false (el interruptor maestro: sin esto, todo sigue siendo simulado).
+#   - ENABLE_REAL_SMTP_TEST=true (segunda activación explícita e independiente).
+#   - Límite de MAX_REAL_SENDS_PER_HOUR correos reales/hora (ver docker-compose.yml, por defecto 20).
+# El DESTINATARIO es siempre el que el conductor introduce en PaymentPage (RAM, nunca .env): no hay
+# que editar nada para probar con direcciones distintas. EMAIL_RECIPIENT_ALLOWLIST es OPCIONAL: si
+# la defines en tu .env, restringe los envíos reales a esas direcciones exactas (útil para pruebas
+# muy controladas); si la dejas vacía (por defecto), se acepta cualquier dirección válida del formulario.
+# NUNCA se conecta al broker MQTT real de EWH en este modo (hereda mosquitto-local del override anterior).
+services:
+  email-notifications:
+    environment:
+      EMAIL_MODE: local_real_smtp_test
+      EMAIL_DRY_RUN: "false"
+      ENABLE_REAL_SMTP_TEST: "true"
+      SMTP_HOST: ${REAL_SMTP_HOST:?Define REAL_SMTP_HOST en tu archivo .env}
+      SMTP_PORT: ${REAL_SMTP_PORT:-587}
+      SMTP_SECURE: ${REAL_SMTP_SECURE:-false}
+      SMTP_REQUIRE_TLS: "true"
+      SMTP_USER: ${REAL_SMTP_USER:?Define REAL_SMTP_USER en tu archivo .env}
+      SMTP_PASS_FILE: /run/secrets/real_smtp_password
+      SMTP_FROM: ${REAL_SMTP_FROM:-bluebird-ev-trial@example.com}
+      # OPCIONAL: solo rellénala en tu .env si quieres restringir a direcciones concretas.
+      # Ejemplo: REAL_SMTP_RECIPIENT_ALLOWLIST=["tu.nombre@gmail.com"]
+      EMAIL_RECIPIENT_ALLOWLIST: ${REAL_SMTP_RECIPIENT_ALLOWLIST:-[]}
+    secrets:
+      - real_smtp_password
+
+
+secrets:
+  real_smtp_password:
+    file: ./email-notifications/secrets/real_smtp_password.txt

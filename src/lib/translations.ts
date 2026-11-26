@@ -212,6 +212,26 @@ export const translations = {
       de: 'Fehlende Sitzungs-ID. Bitte starten Sie den Vorgang über die QR-Seite neu.',
       en: 'Missing session ID. Please restart the flow from the QR page.',
     },
+    emailOptInTitle: {
+      de: '📧 Benachrichtigungen per E-Mail (optional)',
+      en: '📧 Email notifications (optional)',
+    },
+    emailOptInDescription: {
+      de: 'Möchten Sie per E-Mail benachrichtigt werden, wenn Ihre Ladesitzung beginnt und endet? Die Adresse wird ausschließlich für diese Sitzung verwendet und danach nicht aufbewahrt.',
+      en: 'Would you like to receive an email when your charging session starts and finishes? Your address will be used only for this session and will not be kept afterwards.',
+    },
+    emailOptInPlaceholder: {
+      de: 'ihre.email@beispiel.de',
+      en: 'your.email@example.com',
+    },
+    emailOptInInvalid: {
+      de: 'Bitte geben Sie eine gültige E-Mail-Adresse ein.',
+      en: 'Please enter a valid email address.',
+    },
+    emailOptInConsent: {
+      de: 'Ich möchte Benachrichtigungen zu dieser Ladesitzung per E-Mail erhalten.',
+      en: 'I would like to receive notifications about this charging session by email.',
+    },
   },
 
   // ---- ChargingSuccessPage ----

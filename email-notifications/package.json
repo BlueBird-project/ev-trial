@@ -1,0 +1,17 @@
+{
+  "name": "bluebird-email-notifications",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Servicio desacoplado de notificaciones por email al conductor. Reacciona a eventos OCPP (started/issue/stopped); direcciones de email EXCLUSIVAMENTE en RAM del proceso, nunca persistidas.",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.3",
+    "dotenv": "^16.4.5",
+    "mysql2": "^3.6.5",
+    "nodemailer": "^10.6.0"
+  }
+}
