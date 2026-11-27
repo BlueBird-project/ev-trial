@@ -1,12 +1,12 @@
-// Script MANUAL de confirmación controlada (no se ejecuta automáticamente). Un operador humano
-// decide qué 'suggested'/'ambiguous' corresponde realmente a qué transacción, y SOLO entonces
-// se construye y encola el user_event correspondiente (nunca antes).
+// MANUAL controlled-confirmation script (never runs automatically). A human operator
+// decides which 'suggested'/'ambiguous' link really corresponds to which transaction, and ONLY then
+// is the corresponding user_event built and enqueued (never before).
 //
-// Uso:
+// Usage:
 //   node src/admin/confirmLink.js --transaction=4711 --confirmedBy=ana.ops [--trialSession=<id>]
 //
-// --trialSession es obligatorio únicamente si el vínculo está en estado 'ambiguous' (hay que
-// indicar expresamente cuál de los candidatos registrados es el correcto).
+// --trialSession is required only if the link is in the 'ambiguous' state (you must
+// explicitly indicate which of the registered candidates is the correct one).
 const pool = require('../db');
 const logger = require('../logger');
 const { buildUserEventFromTrialSession } = require('../userEvents/fromTrialSession');
@@ -23,7 +23,7 @@ function parseArgs(argv) {
 
 async function confirmLink({ transactionId, confirmedBy, trialSessionArg }) {
   if (!transactionId || !confirmedBy) {
-    throw new Error('Uso: --transaction=<id> --confirmedBy=<usuario> [--trialSession=<id>]');
+    throw new Error('Usage: --transaction=<id> --confirmedBy=<user> [--trialSession=<id>]');
   }
 
   const [linkRows] = await pool.query(
@@ -32,13 +32,13 @@ async function confirmLink({ transactionId, confirmedBy, trialSessionArg }) {
   );
 
   if (linkRows.length === 0) {
-    throw new Error(`No existe ninguna propuesta de vínculo para la transacción ${transactionId}`);
+    throw new Error(`No link proposal exists for transaction ${transactionId}`);
   }
 
   const link = linkRows[0];
 
   if (link.link_status === 'rejected') {
-    throw new Error(`El vínculo de la transacción ${transactionId} fue rechazado previamente; no se confirma`);
+    throw new Error(`The link for transaction ${transactionId} was previously rejected; not confirming`);
   }
 
   let trialSessionId = link.trial_session_id;
@@ -50,7 +50,7 @@ async function confirmLink({ transactionId, confirmedBy, trialSessionArg }) {
         [String(transactionId)]
       );
       throw new Error(
-        `Vínculo ambiguo: debe indicarse --trialSession=<id>. Candidatos registrados: ` +
+        `Ambiguous link: --trialSession=<id> must be specified. Registered candidates: ` +
           candidates.map((c) => c.trial_session_id).join(', ')
       );
     }
@@ -59,13 +59,13 @@ async function confirmLink({ transactionId, confirmedBy, trialSessionArg }) {
       [String(transactionId), trialSessionArg]
     );
     if (validCandidate.length === 0) {
-      throw new Error(`'${trialSessionArg}' no es un candidato registrado para la transacción ${transactionId}`);
+      throw new Error(`'${trialSessionArg}' is not a registered candidate for transaction ${transactionId}`);
     }
     trialSessionId = trialSessionArg;
   }
 
   if (link.link_status === 'confirmed') {
-    logger.info('El vínculo ya estaba confirmado; se reintenta solo la construcción del user_event', {
+    logger.info('The link was already confirmed; only rebuilding the user_event', {
       transactionId,
     });
   } else {
@@ -75,7 +75,7 @@ async function confirmLink({ transactionId, confirmedBy, trialSessionArg }) {
       [trialSessionId, confirmedBy, String(transactionId)]
     );
     await pool.query(`UPDATE trial_sessions SET charge_link_status = 'confirmed' WHERE session_id = ?`, [trialSessionId]);
-    logger.info('Vínculo confirmado manualmente', { transactionId, trialSessionId, confirmedBy });
+    logger.info('Link manually confirmed', { transactionId, trialSessionId, confirmedBy });
   }
 
   const payload = await buildUserEventFromTrialSession({
@@ -90,7 +90,7 @@ async function confirmLink({ transactionId, confirmedBy, trialSessionArg }) {
     payload,
   });
 
-  logger.info('Resultado de encolado del user_event', { transactionId, result: result.status });
+  logger.info('user_event enqueue result', { transactionId, result: result.status });
   return { trialSessionId, payload, enqueueResult: result };
 }
 
@@ -106,7 +106,7 @@ if (require.main === module) {
       process.exit(0);
     })
     .catch((err) => {
-      logger.error('Error confirmando vínculo', { error: err.message });
+      logger.error('Error confirming link', { error: err.message });
       process.exit(1);
     });
 }

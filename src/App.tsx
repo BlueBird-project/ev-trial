@@ -35,7 +35,7 @@ function App() {
         {/* QR handler to initialize experiment session */}
         <Route path="/qr/:chargePointId" element={<QRHandler />} />
 
-        {/* Charger Management (petición Eduardo/Jorit 26/11/2026): URL pública dinámica por hash de cargador */}
+        {/* Charger Management (Eduardo/Jorit request 2026-11-26): dynamic public URL by charger hash */}
         <Route path="/bluebird/:chargerHash" element={<BluebirdChargerPage />} />
         
         {/* Demo home page */}

@@ -1,7 +1,7 @@
--- Migración idempotente: ingesta OCPP, correlación de encuestas y user_events.
--- Aplicable tanto a bases de datos recién inicializadas como a instancias ya en uso.
--- MySQL no soporta "ADD COLUMN IF NOT EXISTS" de forma nativa (eso es una extensión de MariaDB),
--- así que la idempotencia de columnas/índices se logra comprobando INFORMATION_SCHEMA antes de alterar.
+-- Idempotent migration: OCPP ingestion, survey correlation, and user_events.
+-- Applicable both to freshly initialized databases and to instances already in use.
+-- MySQL does not natively support "ADD COLUMN IF NOT EXISTS" (that is a MariaDB extension),
+-- so column/index idempotency is achieved by checking INFORMATION_SCHEMA before altering.
 
 USE ev_trial_demo;
 
@@ -37,14 +37,14 @@ END$$
 
 DELIMITER ;
 
--- 1) charging_sessions: estado agregado por transacción OCPP (ya existente).
+-- 1) charging_sessions: aggregated state per OCPP transaction (already existing).
 CALL _add_column_if_missing('charging_sessions', 'connector_number', 'TINYINT NULL');
 CALL _add_column_if_missing('charging_sessions', 'raw_messages', 'JSON NULL');
 CALL _add_column_if_missing('charging_sessions', 'last_event_type', "ENUM('started','stopped','issue') NULL");
 CALL _add_column_if_missing('charging_sessions', 'last_event_ts', 'DATETIME NULL');
 CALL _add_index_if_missing('charging_sessions', 'idx_connector_number', '(connector_number)');
 
--- 2) trial_sessions: timestamps reales y estado de correlación con OCPP.
+-- 2) trial_sessions: real timestamps and OCPP correlation status.
 CALL _add_column_if_missing('trial_sessions', 'survey_started_at', 'TIMESTAMP NULL');
 CALL _add_column_if_missing('trial_sessions', 'payment_confirmed_at', 'TIMESTAMP NULL');
 CALL _add_column_if_missing('trial_sessions', 'payment_mode', "ENUM('simulated','real') NOT NULL DEFAULT 'simulated'");
@@ -54,7 +54,7 @@ CALL _add_column_if_missing('trial_sessions', 'charge_link_status',
 DROP PROCEDURE IF EXISTS _add_column_if_missing;
 DROP PROCEDURE IF EXISTS _add_index_if_missing;
 
--- 3) Historial auditable de TODOS los eventos OCPP recibidos (antes de cualquier deduplicación de negocio).
+-- 3) Auditable history of ALL received OCPP events (before any business-level deduplication).
 CREATE TABLE IF NOT EXISTS ocpp_events_log (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   session_ocpp_id VARCHAR(64) NOT NULL,
@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS ocpp_events_log (
   INDEX idx_oel_event_ts (event_ts)
 );
 
--- 4) Vínculo auditable encuesta <-> transacción OCPP. Nunca se auto-confirma (ver lógica de aplicación).
+-- 4) Auditable survey <-> OCPP transaction link. Never auto-confirmed (see application logic).
 CREATE TABLE IF NOT EXISTS charging_session_links (
   id INT AUTO_INCREMENT PRIMARY KEY,
   trial_session_id VARCHAR(255) NOT NULL,
@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS charging_session_links (
   INDEX idx_csl_trial_session (trial_session_id)
 );
 
--- 5) Outbox de user_events (Fase 4): un único paquete por transacción, con estado de entrega.
+-- 5) user_events outbox (Phase 4): a single package per transaction, with delivery status.
 CREATE TABLE IF NOT EXISTS user_events_outbox (
   id INT AUTO_INCREMENT PRIMARY KEY,
   transaction_id VARCHAR(100) NOT NULL,
@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS user_events_outbox (
   UNIQUE KEY uq_ueo_transaction (transaction_id)
 );
 
--- 6) Contacto opcional del conductor, separado de los eventos OCPP (datos personales aparte).
+-- 6) Optional driver contact, kept separate from OCPP events (personal data apart).
 CREATE TABLE IF NOT EXISTS driver_contacts (
   trial_session_id VARCHAR(255) NOT NULL PRIMARY KEY,
   email VARCHAR(255) NULL,
@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS driver_contacts (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- 7) Outbox de notificaciones al conductor, deduplicado por transacción+tipo.
+-- 7) Driver notifications outbox, deduplicated by transaction+type.
 CREATE TABLE IF NOT EXISTS driver_notifications_outbox (
   id INT AUTO_INCREMENT PRIMARY KEY,
   transaction_id VARCHAR(100) NOT NULL,
@@ -116,4 +116,4 @@ CREATE TABLE IF NOT EXISTS driver_notifications_outbox (
   UNIQUE KEY uq_dno_transaction_type (transaction_id, notification_type)
 );
 
-SELECT 'Migración 001_ocpp_integration aplicada correctamente' AS message;
+SELECT 'Migration 001_ocpp_integration applied successfully' AS message;

@@ -1,9 +1,9 @@
-// Esquema del contrato de publicación `user_events` (oficial, confirmado por Jorit).
-// Campos documentados: v, id, ts, transaction_id, skip, group, identity, framing, flex, soc, capacity.
-// NOTA IMPORTANTE: la obligatoriedad exacta de cada campo opcional (skip/group/identity/framing/soc/capacity)
-// NO ha sido confirmada por Jorit en el texto recibido hasta ahora. Esta implementación asume, de forma
-// explícita y provisional, que son opcionales (nullable) salvo v/id/ts/transaction_id/flex. Si Jorit confirma
-// otra regla de obligatoriedad, solo hay que ajustar REQUIRED_FIELDS/OPTIONAL_FIELDS a continuación.
+// Schema of the `user_events` publication contract (official, confirmed by Jorit).
+// Documented fields: v, id, ts, transaction_id, skip, group, identity, framing, flex, soc, capacity.
+// IMPORTANT NOTE: the exact requiredness of each optional field (skip/group/identity/framing/soc/capacity)
+// has NOT been confirmed by Jorit in the text received so far. This implementation explicitly and
+// provisionally assumes they are optional (nullable) except for v/id/ts/transaction_id/flex. If Jorit
+// confirms a different requiredness rule, only REQUIRED_FIELDS/OPTIONAL_FIELDS below need to be adjusted.
 const REQUIRED_FIELDS = ['v', 'id', 'ts', 'transaction_id', 'flex'];
 const OPTIONAL_FIELDS = ['skip', 'group', 'identity', 'framing', 'soc', 'capacity'];
 const FLEX_VALUES = ['noflex', 'flex_12h', 'flex_24h'];
@@ -34,8 +34,8 @@ function validateUserEvent(payload) {
     return { valid: false, reason: 'invalid_ts' };
   }
   if (typeof payload.transaction_id !== 'number' || !Number.isInteger(payload.transaction_id)) {
-    // El contrato de suscripción (OCPP Manager) usa siempre enteros (ej. 4711); se exige lo mismo aquí
-    // para mantener consistencia entre ambos lados del contrato.
+    // The subscription contract (OCPP Manager) always uses integers (e.g. 4711); the same is required here
+    // to keep consistency between both sides of the contract.
     return { valid: false, reason: 'invalid_transaction_id' };
   }
   if (!FLEX_VALUES.includes(payload.flex)) {

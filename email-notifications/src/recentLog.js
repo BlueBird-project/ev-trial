@@ -1,5 +1,5 @@
-// Registro reciente en memoria para el Integration Monitor (sección "Email Notifications").
-// Nunca contiene direcciones de email ni contenido de los correos: solo metadatos operativos.
+// Recent in-memory log for the Integration Monitor ("Email Notifications" section).
+// Never contains email addresses nor email content: only operational metadata.
 const MAX_ENTRIES = 50;
 const entries = [];
 

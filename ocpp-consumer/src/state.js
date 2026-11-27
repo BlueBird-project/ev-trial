@@ -1,4 +1,4 @@
-// Estado compartido del consumidor RabbitMQ, expuesto solo-lectura vía el servidor HTTP interno.
+// Shared RabbitMQ consumer state, exposed read-only via the internal HTTP server.
 const state = {
   rabbitMqConnected: false,
   consuming: false,

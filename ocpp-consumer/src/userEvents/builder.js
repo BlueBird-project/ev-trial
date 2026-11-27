@@ -1,14 +1,14 @@
-// Constructor puro del payload `user_events`. No realiza I/O (ni MQTT ni MySQL): facilita las pruebas unitarias.
+// Pure `user_events` payload builder. Performs no I/O (neither MQTT nor MySQL): makes unit testing easier.
 const { validateUserEvent } = require('./schema');
 
-// CORRECCIÓN DE AUDITORÍA (2026-11-19): `ts` ya NO tiene un valor por defecto ("ahora"). El contrato de
-// Jorit exige que `ts` sea el momento REAL de envío de la encuesta (trial_sessions.survey_submitted_at),
-// nunca el instante en que se construye el paquete MQTT (que puede ocurrir minutos/horas después, tras
-// la correlación con el evento OCPP). Omitir `ts` es ahora un error explícito, no un valor adivinado.
+// AUDIT FIX (2026-11-19): `ts` NO LONGER has a default value ("now"). Jorit's contract requires
+// `ts` to be the REAL moment the survey was submitted (trial_sessions.survey_submitted_at),
+// never the instant the MQTT packet is built (which can happen minutes/hours later, after
+// correlation with the OCPP event). Omitting `ts` is now an explicit error, not a guessed value.
 function buildUserEventPayload({ transactionId, connectorNumber, skip, group, identity, framing, flex, soc, capacity, ts }) {
   if (!ts) {
     throw new Error(
-      "buildUserEventPayload requiere 'ts' explícito (momento real de envío de la encuesta); no se admite un valor por defecto"
+      "buildUserEventPayload requires an explicit 'ts' (actual survey submission time); a default value is not allowed"
     );
   }
 
@@ -29,7 +29,7 @@ function buildUserEventPayload({ transactionId, connectorNumber, skip, group, id
 
   const result = validateUserEvent(payload);
   if (!result.valid) {
-    throw new Error(`Payload de user_event inválido (${result.reason})`);
+    throw new Error(`Invalid user_event payload (${result.reason})`);
   }
 
   return payload;

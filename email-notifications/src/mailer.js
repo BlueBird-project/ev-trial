@@ -10,10 +10,10 @@ function buildTransportOptions() {
     port: config.smtp.port,
     secure: config.smtp.secure,
     requireTLS: config.smtp.requireTls,
-    // Nunca se desactiva la validación del certificado TLS (ver PRIORIDAD 3 de la misión: "No
-    // desactives la validación TLS para solucionar errores"). Si un servidor real falla aquí, el
-    // problema es el certificado/configuración del servidor, no algo que debamos "arreglar" bajando
-    // la seguridad del cliente.
+    // Certificate TLS validation is never disabled (see PRIORITY 3 of the mission: "Don't
+    // disable TLS validation to fix errors"). If a real server fails here, the
+    // problem is the server's certificate/configuration, not something we should "fix" by lowering
+    // client-side security.
     tls: { rejectUnauthorized: true },
     auth: config.smtp.user ? { user: config.smtp.user, pass: config.smtp.pass } : undefined,
     connectionTimeout: config.smtp.connectionTimeoutMs,
@@ -30,8 +30,8 @@ function getTransport() {
   return transport;
 }
 
-// Nunca registra la dirección de email en los logs (solo un hash corto, útil para depurar sin
-// exponer PII en ningún archivo de log ni salida de consola).
+// Never logs the email address (only a short hash, useful for debugging without
+// exposing PII in any log file or console output).
 function shortHash(value) {
   let hash = 0;
   const str = String(value);
@@ -41,29 +41,29 @@ function shortHash(value) {
   return hash.toString(16);
 }
 
-// En 'local_real_smtp_test', exige al menos DOS activaciones explícitas independientes
-// (EMAIL_DRY_RUN=false Y ENABLE_REAL_SMTP_TEST=true). El destinatario SIEMPRE proviene del
-// formulario (PaymentPage -> RAM), nunca de una variable fija: por defecto se permite CUALQUIER
-// dirección con formato válido (ya validado en internalApi.js al registrar el contacto). La
-// allowlist de EMAIL_RECIPIENT_ALLOWLIST sigue existiendo como opción de restricción adicional
-// para pruebas controladas, pero YA NO es obligatoria.
+// In 'local_real_smtp_test', requires at least TWO independent explicit activations
+// (EMAIL_DRY_RUN=false AND ENABLE_REAL_SMTP_TEST=true). The recipient ALWAYS comes from the
+// form (PaymentPage -> RAM), never from a fixed variable: by default ANY address with a valid
+// format is allowed (already validated in internalApi.js when registering the contact). The
+// EMAIL_RECIPIENT_ALLOWLIST still exists as an additional restriction option for controlled
+// testing, but it is NO LONGER mandatory.
 function assertSendAllowed(to) {
-  if (config.emailMode !== 'local_real_smtp_test') return; // otros modos no aplican estas restricciones
+  if (config.emailMode !== 'local_real_smtp_test') return; // other modes don't apply these restrictions
   if (!config.realSmtpTestEnabled) {
-    throw new Error('Modo local_real_smtp_test no habilitado explícitamente (falta ENABLE_REAL_SMTP_TEST=true)');
+    throw new Error('local_real_smtp_test mode is not explicitly enabled (ENABLE_REAL_SMTP_TEST=true is missing)');
   }
   if (config.emailRecipientAllowlist.length > 0) {
     const allowed = config.emailRecipientAllowlist.some((addr) => addr.toLowerCase() === String(to).toLowerCase());
     if (!allowed) {
-      throw new Error('Destinatario no incluido en EMAIL_RECIPIENT_ALLOWLIST: envío bloqueado');
+      throw new Error('Recipient not included in EMAIL_RECIPIENT_ALLOWLIST: send blocked');
     }
   }
   assertWithinRealSendRateLimit();
 }
 
-// Límite global de envíos REALES por hora (no aplica a dry-run/simulados). Protección frente a un
-// bucle de reintentos o un abuso que intente convertir el servicio en un relay SMTP público:
-// aunque los destinatarios sean dinámicos, el VOLUMEN de correos reales está siempre acotado.
+// Global limit on REAL sends per hour (does not apply to dry-run/simulated). Protection against a
+// retry loop or abuse attempting to turn the service into a public SMTP relay:
+// even with dynamic recipients, the VOLUME of real emails is always bounded.
 const realSendTimestamps = [];
 function assertWithinRealSendRateLimit() {
   const now = Date.now();
@@ -72,14 +72,14 @@ function assertWithinRealSendRateLimit() {
     realSendTimestamps.shift();
   }
   if (realSendTimestamps.length >= config.maxRealSendsPerHour) {
-    throw new Error(`Límite de ${config.maxRealSendsPerHour} correos reales/hora alcanzado; envío bloqueado`);
+    throw new Error(`Limit of ${config.maxRealSendsPerHour} real emails/hour reached; send blocked`);
   }
   realSendTimestamps.push(now);
 }
 
 async function sendMail({ to, subject, html, text }) {
   if (config.dryRun || !config.smtp.host) {
-    logger.info('EMAIL_DRY_RUN activo (o SMTP no configurado): correo simulado, no enviado', {
+    logger.info('EMAIL_DRY_RUN active (or SMTP not configured): email simulated, not sent', {
       recipientHash: shortHash(to),
       subject,
       emailMode: config.emailMode,
@@ -91,24 +91,24 @@ async function sendMail({ to, subject, html, text }) {
 
   const client = getTransport();
   const info = await client.sendMail({ from: config.smtp.from, to, subject, html, text });
-  logger.info('Correo enviado', { recipientHash: shortHash(to), subject, messageId: info.messageId, emailMode: config.emailMode });
+  logger.info('Email sent', { recipientHash: shortHash(to), subject, messageId: info.messageId, emailMode: config.emailMode });
   return { simulated: false, messageId: info.messageId };
 }
 
-// Verifica la conexión/autenticación SMTP SIN enviar ningún mensaje. Útil para validar credenciales
-// de un servidor real antes de intentar una prueba de entrega. Nunca expone la contraseña ni el
-// stack trace completo del error (mensaje saneado).
+// Verifies the SMTP connection/authentication WITHOUT sending any message. Useful for validating
+// credentials of a real server before attempting a delivery test. Never exposes the password nor
+// the full error stack trace (sanitized message).
 async function verifyConnection() {
   if (!config.smtp.host) {
-    return { ok: false, error: 'SMTP_HOST no configurado' };
+    return { ok: false, error: 'SMTP_HOST not configured' };
   }
   try {
     const client = nodemailer.createTransport(buildTransportOptions());
     await client.verify();
     return { ok: true };
   } catch (err) {
-    logger.warn('Verificación SMTP fallida', { error: err.message, host: config.smtp.host, port: config.smtp.port });
-    return { ok: false, error: 'No se pudo verificar la conexión SMTP (ver logs del servicio para detalles)' };
+    logger.warn('SMTP verification failed', { error: err.message, host: config.smtp.host, port: config.smtp.port });
+    return { ok: false, error: 'Could not verify the SMTP connection (see the service logs for details)' };
   }
 }
 

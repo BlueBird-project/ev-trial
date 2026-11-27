@@ -11,7 +11,7 @@ function markHealthy() {
   try {
     fs.writeFileSync(config.healthFile, String(Date.now()));
   } catch (err) {
-    // No crítico.
+    // Not critical.
   }
 }
 
@@ -19,7 +19,7 @@ function markUnhealthy() {
   try {
     if (fs.existsSync(config.healthFile)) fs.unlinkSync(config.healthFile);
   } catch (err) {
-    // No crítico.
+    // Not critical.
   }
 }
 
@@ -36,18 +36,18 @@ async function handleMessage(channel, msg) {
   try {
     event = JSON.parse(msg.content.toString('utf8'));
   } catch (err) {
-    // Mensaje corrupto en la cola interna: no se puede procesar ni reintentar útilmente, se descarta sin reencolar.
-    logger.error('Mensaje de la cola interna no es JSON válido; se descarta', { error: err.message });
+    // Corrupt message in the internal queue: it cannot be usefully processed or retried, so it is discarded without requeuing.
+    logger.error('Message from internal queue is not valid JSON; discarding', { error: err.message });
     channel.nack(msg, false, false);
     return;
   }
 
   try {
     const result = await persistEvent(pool, event);
-    // ACK únicamente tras confirmar la persistencia en MySQL (incluye el caso "ignoredOutOfOrder": ya se registró en el audit log).
+    // ACK only after confirming persistence in MySQL (this includes the "ignoredOutOfOrder" case: it was already recorded in the audit log).
     channel.ack(msg);
     state.recordMessage(event.transactionId);
-    logger.info('Evento OCPP persistido', {
+    logger.info('OCPP event persisted', {
       transactionId: event.transactionId,
       eventType: event.eventType,
       connectorNumber: event.connectorNumber,
@@ -56,12 +56,12 @@ async function handleMessage(channel, msg) {
       ignoredOutOfOrder: result.ignoredOutOfOrder,
     });
   } catch (err) {
-    logger.error('Fallo al persistir evento OCPP; se reencola tras una breve espera', {
+    logger.error('Failed to persist OCPP event; requeueing after a short delay', {
       error: err.message,
       transactionId: event && event.transactionId,
     });
     state.recordError(err.message);
-    await delay(2000); // evita un bucle de reintento inmediato si MySQL está caído
+    await delay(2000); // avoids an immediate retry loop if MySQL is down
     channel.nack(msg, false, true);
   }
 }
@@ -71,7 +71,7 @@ async function start() {
   try {
     connection = await amqp.connect(config.rabbitMqUrl);
   } catch (err) {
-    logger.error('No se pudo conectar a RabbitMQ; reintentando', { error: err.message, delayMs: reconnectDelay });
+    logger.error('Could not connect to RabbitMQ; retrying', { error: err.message, delayMs: reconnectDelay });
     markUnhealthy();
     state.setRabbitConnected(false);
     state.recordError(err.message);
@@ -80,15 +80,15 @@ async function start() {
     return;
   }
 
-  reconnectDelay = config.initialReconnectMs; // conexión lograda: reiniciar el backoff
+  reconnectDelay = config.initialReconnectMs; // connection succeeded: reset the backoff
   state.setRabbitConnected(true);
 
   connection.on('error', (err) => {
     state.recordError(err.message);
-    logger.error('Error en la conexión a RabbitMQ', { error: err.message });
+    logger.error('Error in RabbitMQ connection', { error: err.message });
   });
   connection.on('close', () => {
-    logger.warn('Conexión a RabbitMQ cerrada; reintentando', { delayMs: reconnectDelay });
+    logger.warn('RabbitMQ connection closed; retrying', { delayMs: reconnectDelay });
     markUnhealthy();
     state.setRabbitConnected(false);
     setTimeout(start, reconnectDelay);
@@ -97,15 +97,15 @@ async function start() {
 
   const channel = await connection.createChannel();
   await channel.assertQueue(config.ocppEventsQueue, { durable: true });
-  channel.prefetch(1); // procesamiento secuencial: evita condiciones de carrera en la correlación
+  channel.prefetch(1); // sequential processing: avoids race conditions in the correlation
 
-  logger.info('ocpp-consumer conectado y consumiendo', { queue: config.ocppEventsQueue });
+  logger.info('ocpp-consumer connected and consuming', { queue: config.ocppEventsQueue });
   markHealthy();
   state.setConsuming(true);
 
   channel.consume(config.ocppEventsQueue, (msg) => {
     handleMessage(channel, msg).catch((err) => {
-      logger.error('Error inesperado procesando mensaje', { error: err.message });
+      logger.error('Unexpected error processing message', { error: err.message });
     });
   });
 }
@@ -113,15 +113,15 @@ async function start() {
 const adminServer = createAdminServer();
 
 process.on('unhandledRejection', (reason) => {
-  logger.error('Promesa rechazada sin manejar', { error: reason instanceof Error ? reason.message : String(reason) });
+  logger.error('Unhandled rejected promise', { error: reason instanceof Error ? reason.message : String(reason) });
 });
 
 process.on('uncaughtException', (err) => {
-  logger.error('Excepción no capturada', { error: err.message });
+  logger.error('Uncaught exception', { error: err.message });
 });
 
 process.on('SIGTERM', () => {
-  logger.info('Apagando ocpp-consumer', { signal: 'SIGTERM' });
+  logger.info('Shutting down ocpp-consumer', { signal: 'SIGTERM' });
   adminServer.close();
   process.exit(0);
 });

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { validateUserEvent } = require('../src/userEvents/schema');
 const { buildUserEventPayload, topicForUserEvent } = require('../src/userEvents/builder');
 
-test('buildUserEventPayload genera un payload válido con campos completos', () => {
+test('buildUserEventPayload generates a valid payload with all fields', () => {
   const payload = buildUserEventPayload({
     transactionId: 4711,
     connectorNumber: 1,
@@ -24,7 +24,7 @@ test('buildUserEventPayload genera un payload válido con campos completos', () 
   assert.equal(validateUserEvent(payload).valid, true);
 });
 
-test('buildUserEventPayload funciona con solo los campos obligatorios (flujo "skip")', () => {
+test('buildUserEventPayload works with only the required fields ("skip" flow)', () => {
   const payload = buildUserEventPayload({
     transactionId: 4712,
     connectorNumber: 2,
@@ -38,13 +38,13 @@ test('buildUserEventPayload funciona con solo los campos obligatorios (flujo "sk
   assert.equal(payload.soc, undefined);
 });
 
-test('rechaza un valor de flex no contemplado en el contrato', () => {
+test('rejects a flex value not covered by the contract', () => {
   assert.throws(() => {
     buildUserEventPayload({ transactionId: 1, connectorNumber: 1, flex: 'flexible_24h', ts: '2026-09-23T10:50:00Z' });
-  }, /inválido/);
+  }, /Invalid/);
 });
 
-test('rechaza transaction_id no entero (consistencia con el contrato de suscripción OCPP)', () => {
+test('rejects a non-integer transaction_id (consistency with the OCPP subscription contract)', () => {
   const result = validateUserEvent({
     v: 1,
     id: 'plb_cs_c1_session',
@@ -56,26 +56,26 @@ test('rechaza transaction_id no entero (consistencia con el contrato de suscripc
   assert.equal(result.reason, 'invalid_transaction_id');
 });
 
-// Regresión de la auditoría de timestamps (2026-11-19): ts ya NO puede inferirse automáticamente.
-test('buildUserEventPayload exige ts explícito y rechaza su ausencia (no se adivina "ahora")', () => {
+// Regression from the timestamp audit (2026-11-19): ts can no longer be inferred automatically.
+test('buildUserEventPayload requires an explicit ts and rejects its absence (does not guess "now")', () => {
   assert.throws(() => {
     buildUserEventPayload({ transactionId: 1, connectorNumber: 1, flex: 'noflex' });
-  }, /requiere 'ts' explícito/);
+  }, /requires an explicit 'ts'/);
 });
 
-test('buildUserEventPayload conserva literalmente el ts recibido (no lo recalcula)', () => {
+test('buildUserEventPayload keeps the received ts literally (does not recompute it)', () => {
   const originalTs = '2026-01-15T08:30:00Z';
   const payload = buildUserEventPayload({ transactionId: 1, connectorNumber: 1, flex: 'noflex', ts: originalTs });
   assert.equal(payload.ts, originalTs);
 });
 
-test('rechaza transaction_id ausente', () => {
+test('rejects a missing transaction_id', () => {
   const result = validateUserEvent({ v: 1, id: 'plb_cs_c1_session', ts: new Date().toISOString(), flex: 'noflex' });
   assert.equal(result.valid, false);
   assert.equal(result.reason, 'missing_field:transaction_id');
 });
 
-test('rechaza un id de conector fuera de rango (C1-C4)', () => {
+test('rejects a connector id out of range (C1-C4)', () => {
   const result = validateUserEvent({
     v: 1,
     id: 'plb_cs_c9_session',
@@ -87,7 +87,7 @@ test('rechaza un id de conector fuera de rango (C1-C4)', () => {
   assert.equal(result.reason, 'invalid_id');
 });
 
-test('rechaza campos no documentados en el contrato', () => {
+test('rejects fields not documented in the contract', () => {
   const result = validateUserEvent({
     v: 1,
     id: 'plb_cs_c1_session',
@@ -100,6 +100,6 @@ test('rechaza campos no documentados en el contrato', () => {
   assert.equal(result.reason, 'unexpected_field:unexpected_field');
 });
 
-test('topicForUserEvent genera el topic correcto por conector', () => {
+test('topicForUserEvent generates the correct topic per connector', () => {
   assert.equal(topicForUserEvent(3), 'bluebird/plb/user_events/ui/plb_cs_c3_ui_event');
 });

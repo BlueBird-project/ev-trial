@@ -21,6 +21,7 @@ interface Charger {
   isDemo: boolean;
   archivedAt: string | null;
   connectors: ConnectorRow[];
+  ocppStatus: 'draft' | 'mapped';
 }
 
 interface Hotel {
@@ -28,6 +29,13 @@ interface Hotel {
   name: string;
   is_demo: 0 | 1;
   charger_count: number;
+}
+
+interface ConnectorUsageEntry {
+  connectorNumber: number;
+  chargerId: string;
+  chargerName: string;
+  hotelName: string;
 }
 
 const emptyConnectorDraft = (): ConnectorRow => ({ connectorNumber: 1, label: '' });
@@ -45,7 +53,7 @@ export default function ChargerManagementPage() {
   const [newHotelId, setNewHotelId] = useState('');
   const [newName, setNewName] = useState('');
   const [newOcppId, setNewOcppId] = useState('');
-  const [newConnectors, setNewConnectors] = useState<ConnectorRow[]>([emptyConnectorDraft()]);
+  const [newConnectors, setNewConnectors] = useState<ConnectorRow[]>([]);
 
   const [editName, setEditName] = useState('');
   const [editOcppId, setEditOcppId] = useState('');
@@ -53,18 +61,43 @@ export default function ChargerManagementPage() {
   const [regenConfirm, setRegenConfirm] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  const [connectorUsage, setConnectorUsage] = useState<ConnectorUsageEntry[]>([]);
+
+  const [publicBaseUrl, setPublicBaseUrl] = useState('');
+  const [editingBaseUrl, setEditingBaseUrl] = useState(false);
+  const [baseUrlDraft, setBaseUrlDraft] = useState('');
+  const [baseUrlMessage, setBaseUrlMessage] = useState('');
+  const [baseUrlSaving, setBaseUrlSaving] = useState(false);
+
   async function loadAll() {
     try {
-      const [h, c] = await Promise.all([adminApi.get('/admin/hotels'), adminApi.get('/admin/chargers')]);
+      const [h, c, usage] = await Promise.all([
+        adminApi.get('/admin/hotels'),
+        adminApi.get('/admin/chargers'),
+        adminApi.get('/admin/chargers/connector-usage'),
+      ]);
       setHotels(h.data.hotels || []);
       setChargers(c.data.chargers || []);
+      setConnectorUsage(usage.data.inUse || []);
     } catch (err: any) {
       setMessage(`Error loading: ${err?.response?.data?.error || err.message}`);
     }
   }
 
+  async function loadPublicBaseUrl() {
+    try {
+      const res = await adminApi.get('/admin/settings/public-base-url');
+      setPublicBaseUrl(res.data.publicBaseUrl);
+    } catch (err: any) {
+      setBaseUrlMessage(`Error loading: ${err?.response?.data?.error || err.message}`);
+    }
+  }
+
   useEffect(() => {
-    if (state === 'granted') loadAll();
+    if (state === 'granted') {
+      loadAll();
+      loadPublicBaseUrl();
+    }
   }, [state]);
 
   const selected = chargers.find((c) => c.id === selectedId) || null;
@@ -106,11 +139,15 @@ export default function ChargerManagementPage() {
         ocppChargePointLabel: newOcppId.trim() || undefined,
         connectors: newConnectors.map((c) => ({ connectorNumber: c.connectorNumber, label: c.label || undefined })),
       });
-      setMessage(`Charger created. Public URL: ${res.data.publicUrl}`);
+      setMessage(
+        res.data.ocppStatus === 'draft'
+          ? `Charger created as a draft (no connector assigned yet). Public URL: ${res.data.publicUrl}`
+          : `Charger created. Public URL: ${res.data.publicUrl}`
+      );
       setShowNewCharger(false);
       setNewName('');
       setNewOcppId('');
-      setNewConnectors([emptyConnectorDraft()]);
+      setNewConnectors([]);
       await loadAll();
       setSelectedId(res.data.id);
     } catch (err: any) {
@@ -173,6 +210,36 @@ export default function ChargerManagementPage() {
     });
   }
 
+  function startEditBaseUrl() {
+    setBaseUrlDraft(publicBaseUrl);
+    setBaseUrlMessage('');
+    setEditingBaseUrl(true);
+  }
+
+  function cancelEditBaseUrl() {
+    setEditingBaseUrl(false);
+    setBaseUrlMessage('');
+  }
+
+  async function saveBaseUrl() {
+    setBaseUrlSaving(true);
+    setBaseUrlMessage('');
+    try {
+      const res = await adminApi.put('/admin/settings/public-base-url', { publicBaseUrl: baseUrlDraft.trim() });
+      setPublicBaseUrl(res.data.publicBaseUrl);
+      setEditingBaseUrl(false);
+      setBaseUrlMessage(`Saved. ${res.data.note}`);
+      // Every charger's publicUrl (and the QR image content) is derived from this setting on the
+      // server, so refreshing the charger list immediately reflects the new URL everywhere — no
+      // Docker rebuild/restart needed, and no existing hash is touched.
+      await loadAll();
+    } catch (err: any) {
+      setBaseUrlMessage(`Error: ${err?.response?.data?.error || err.message}`);
+    } finally {
+      setBaseUrlSaving(false);
+    }
+  }
+
   const chargersByHotel = new Map<string, Charger[]>();
   for (const c of chargers) {
     const list = chargersByHotel.get(c.hotelId) || [];
@@ -196,7 +263,48 @@ export default function ChargerManagementPage() {
         {state === 'denied' && <p className="text-red-700">Access not granted.</p>}
 
         {state === 'granted' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <>
+            <div className="bg-white rounded-xl shadow-md border border-gray-200 p-5 mb-6">
+              <h2 className="text-lg font-bold text-gray-900 mb-1">⚙️ Public Base URL</h2>
+              <p className="text-sm text-gray-600 mb-3">
+                Used to build every charger's QR code and public link ( <code className="font-mono">{'{Public Base URL}'}/bluebird/{'{hash}'}</code> ). This is
+                ONE global setting for all chargers, stored in MySQL, and takes effect immediately — no Docker rebuild or restart needed.
+                Changing it does <strong>not</strong> deploy the application, configure DNS, or make a domain reachable; it only changes what
+                gets printed on new/refreshed QR codes. It does not regenerate or change any existing charger's hash.
+              </p>
+              {!editingBaseUrl ? (
+                <div className="flex items-center gap-3">
+                  <code className="flex-1 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm font-mono">{publicBaseUrl || '—'}</code>
+                  <button onClick={startEditBaseUrl} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700">
+                    Edit
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <input
+                    value={baseUrlDraft}
+                    onChange={(e) => setBaseUrlDraft(e.target.value)}
+                    placeholder="https://laden.energiewendeinfrastruktur.de or http://localhost:5173"
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      onClick={saveBaseUrl}
+                      disabled={baseUrlSaving}
+                      className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700 disabled:opacity-40"
+                    >
+                      Save
+                    </button>
+                    <button onClick={cancelEditBaseUrl} className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-sm font-semibold hover:bg-gray-300">
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+              {baseUrlMessage && <p className="text-sm text-gray-700 mt-2">{baseUrlMessage}</p>}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-1 space-y-6">
               <div className="bg-white rounded-xl shadow-md border border-gray-200 p-5">
                 <h2 className="text-lg font-bold text-gray-900 mb-3">Hotels / Sites</h2>
@@ -256,7 +364,18 @@ export default function ChargerManagementPage() {
                       className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
                     />
                     <div className="space-y-1">
-                      <p className="text-xs text-gray-500">Connector(s) — number must match the real OCPP connector number:</p>
+                      <p className="text-xs text-gray-500">
+                        Connector(s) — number must match the real OCPP connector number. Leave empty to register this charger as a{' '}
+                        <strong>draft</strong> (no OCPP connector yet) — it still gets a working QR code, but cannot receive automatic
+                        notifications until a connector is assigned later.
+                      </p>
+                      {connectorUsage.length > 0 ? (
+                        <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                          Currently in use: {connectorUsage.map((u) => `${u.connectorNumber} (${u.chargerName})`).join(', ')}
+                        </p>
+                      ) : (
+                        <p className="text-xs text-gray-400">No connector numbers are currently in use.</p>
+                      )}
                       {newConnectors.map((conn, idx) => (
                         <div key={idx} className="flex gap-2">
                           <input
@@ -280,18 +399,16 @@ export default function ChargerManagementPage() {
                             placeholder="Label (optional)"
                             className="flex-1 border border-gray-300 rounded-lg px-2 py-1 text-sm"
                           />
-                          {newConnectors.length > 1 && (
-                            <button onClick={() => setNewConnectors(newConnectors.filter((_, i) => i !== idx))} className="text-red-600 text-xs px-2">
-                              ✕
-                            </button>
-                          )}
+                          <button onClick={() => setNewConnectors(newConnectors.filter((_, i) => i !== idx))} className="text-red-600 text-xs px-2">
+                            ✕
+                          </button>
                         </div>
                       ))}
                       <button
                         onClick={() => setNewConnectors([...newConnectors, emptyConnectorDraft()])}
                         className="text-xs text-indigo-600 font-semibold"
                       >
-                        + add another connector
+                        + add connector
                       </button>
                     </div>
                     <button onClick={handleCreateCharger} className="w-full px-3 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700">
@@ -317,8 +434,13 @@ export default function ChargerManagementPage() {
                                 }`}
                               >
                                 <span className="text-gray-800">{c.name}</span>
-                                <span className={`text-xs px-2 py-0.5 rounded-full ${c.isActive ? 'bg-green-100 text-green-800' : 'bg-gray-200 text-gray-600'}`}>
-                                  {c.isActive ? 'active' : 'inactive'}
+                                <span className="flex items-center gap-1">
+                                  {c.ocppStatus === 'draft' && (
+                                    <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">draft</span>
+                                  )}
+                                  <span className={`text-xs px-2 py-0.5 rounded-full ${c.isActive ? 'bg-green-100 text-green-800' : 'bg-gray-200 text-gray-600'}`}>
+                                    {c.isActive ? 'active' : 'inactive'}
+                                  </span>
                                 </span>
                               </button>
                             </li>
@@ -346,7 +468,15 @@ export default function ChargerManagementPage() {
                       <p className="text-sm text-gray-500">{selected.hotelName}</p>
                       <h2 className="text-2xl font-bold text-gray-900">{selected.name}</h2>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 items-center">
+                      {selected.ocppStatus === 'draft' && (
+                        <span
+                          className="text-xs px-2 py-1 rounded-full bg-amber-100 text-amber-800 font-semibold"
+                          title="No OCPP connector assigned yet. This charger has a working QR code, but cannot receive automatic notifications or real OCPP correlation until a connector is assigned."
+                        >
+                          draft — OCPP pending
+                        </span>
+                      )}
                       <button
                         onClick={() => toggleActive(selected)}
                         className={`px-3 py-1 rounded text-sm font-semibold ${
@@ -378,6 +508,16 @@ export default function ChargerManagementPage() {
                       </div>
                       <div>
                         <label className="text-xs font-semibold text-gray-500 uppercase">Connectors</label>
+                        <p className="text-xs text-gray-400 mt-1">Remove all connectors to turn this charger back into a draft (no OCPP mapping).</p>
+                        {connectorUsage.filter((u) => u.chargerId !== selected.id).length > 0 && (
+                          <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
+                            Used by other chargers:{' '}
+                            {connectorUsage
+                              .filter((u) => u.chargerId !== selected.id)
+                              .map((u) => `${u.connectorNumber} (${u.chargerName})`)
+                              .join(', ')}
+                          </p>
+                        )}
                         <div className="space-y-1 mt-1">
                           {editConnectors.map((conn, idx) => (
                             <div key={idx} className="flex gap-2 items-center">
@@ -402,7 +542,7 @@ export default function ChargerManagementPage() {
                                 placeholder="Label"
                                 className="flex-1 border border-gray-300 rounded-lg px-2 py-1 text-sm"
                               />
-                              {editConnectors.length > 1 && (
+                              {editConnectors.length > 0 && (
                                 <button onClick={() => setEditConnectors(editConnectors.filter((_, i) => i !== idx))} className="text-red-600 text-xs px-2">
                                   ✕
                                 </button>
@@ -410,7 +550,7 @@ export default function ChargerManagementPage() {
                             </div>
                           ))}
                           <button onClick={() => setEditConnectors([...editConnectors, emptyConnectorDraft()])} className="text-xs text-indigo-600 font-semibold">
-                            + add another connector
+                            + add connector
                           </button>
                         </div>
                       </div>
@@ -436,18 +576,25 @@ export default function ChargerManagementPage() {
                       <div>
                         <label className="text-xs font-semibold text-gray-500 uppercase">QR preview</label>
                         <div className="mt-1 border border-gray-200 rounded-lg p-3 inline-block bg-white">
-                          <img src={`${API_URL}/admin/chargers/${selected.id}/qr.png`} alt="QR" width={160} height={160} />
+                          {/* Cache-busting query param keyed on the current base URL: guarantees the preview always
+                              reflects the latest Public Base URL immediately after it changes. */}
+                          <img
+                            src={`${API_URL}/admin/chargers/${selected.id}/qr.png?v=${encodeURIComponent(publicBaseUrl)}`}
+                            alt="QR"
+                            width={160}
+                            height={160}
+                          />
                         </div>
                         <div className="flex gap-2 mt-2">
                           <a
-                            href={`${API_URL}/admin/chargers/${selected.id}/qr.png`}
+                            href={`${API_URL}/admin/chargers/${selected.id}/qr.png?v=${encodeURIComponent(publicBaseUrl)}`}
                             download={`${selected.publicHash}.png`}
                             className="px-3 py-1 bg-slate-700 text-white rounded text-xs font-semibold hover:bg-slate-800"
                           >
                             ⬇ Download PNG
                           </a>
                           <a
-                            href={`${API_URL}/admin/chargers/${selected.id}/qr.svg`}
+                            href={`${API_URL}/admin/chargers/${selected.id}/qr.svg?v=${encodeURIComponent(publicBaseUrl)}`}
                             download={`${selected.publicHash}.svg`}
                             className="px-3 py-1 bg-slate-700 text-white rounded text-xs font-semibold hover:bg-slate-800"
                           >
@@ -481,7 +628,8 @@ export default function ChargerManagementPage() {
                 </div>
               )}
             </div>
-          </div>
+            </div>
+          </>
         )}
       </div>
     </div>

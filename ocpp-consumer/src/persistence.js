@@ -1,26 +1,26 @@
-// Persistencia idempotente de eventos OCPP (started/stopped/issue).
-// Garantías:
-//  - Todo evento recibido queda en ocpp_events_log (historial auditable, append-only).
-//  - charging_sessions mantiene el estado agregado por transaction_id (UNIQUE), sin duplicar filas.
-//  - Eventos reordenados o repetidos no sobrescriben un estado más reciente (guardia por last_event_ts).
-//  - 'issue' NUNCA se asume como fin de sesión: solo se registra, sin tocar 'status'.
+// Idempotent persistence of OCPP events (started/stopped/issue).
+// Guarantees:
+//  - Every received event is kept in ocpp_events_log (auditable, append-only history).
+//  - charging_sessions holds the aggregated state per transaction_id (UNIQUE), without duplicating rows.
+//  - Reordered or repeated events never overwrite a more recent state (guarded by last_event_ts).
+//  - 'issue' is NEVER assumed to be the end of a session: it is only recorded, without touching 'status'.
 const { attemptCorrelation } = require('./correlation');
 
 function statusForEventType(eventType) {
   if (eventType === 'started') return 'active';
   if (eventType === 'stopped') return 'completed';
-  return null; // 'issue': no se infiere un estado final
+  return null; // 'issue': no final state is inferred
 }
 
-// Solo se considera "fuera de orden" un evento ESTRICTAMENTE más antiguo que el último aplicado.
-// Con timestamps de resolución de segundo, started/stopped pueden compartir el mismo ts: no es un duplicado,
-// son eventos distintos (la deduplicación exacta por id+event+transaction_id+ts ya ocurre antes, en mqtt-bridge).
+// An event is only considered "out of order" if it is STRICTLY older than the last one applied.
+// With second-resolution timestamps, started/stopped can share the same ts: that is not a duplicate,
+// they are distinct events (exact dedup by id+event+transaction_id+ts already happens earlier, in mqtt-bridge).
 function isNotOlderThan(existingTs, incomingTs) {
   if (!existingTs) return true;
   return new Date(incomingTs).getTime() >= new Date(existingTs).getTime();
 }
 
-// Devuelve { created, updated, ignoredOutOfOrder } y nunca lanza por duplicados: son parte normal del flujo QoS1.
+// Returns { created, updated, ignoredOutOfOrder } and never throws on duplicates: they are a normal part of the QoS1 flow.
 async function persistEvent(pool, event) {
   const connection = await pool.getConnection();
   try {
@@ -50,8 +50,8 @@ async function persistEvent(pool, event) {
 
     if (rows.length === 0) {
       const status = statusForEventType(event.eventType) || 'pending';
-      // demo_marker es un campo NO contractual, añadido solo por el publicador de demo del Integration
-      // Monitor; permite distinguir e inequívocamente limpiar datos de demostración sin tocar datos reales.
+      // demo_marker is a NON-contractual field, added only by the Integration Monitor's demo
+      // publisher; it allows demo data to be unambiguously identified and cleaned up without touching real data.
       const isDemo = Boolean(event.rawPayload && event.rawPayload.demo_marker);
       await connection.query(
         `INSERT INTO charging_sessions
@@ -73,7 +73,7 @@ async function persistEvent(pool, event) {
       );
       result = { created: true, updated: false, ignoredOutOfOrder: false };
     } else if (!isNotOlderThan(rows[0].last_event_ts, event.timestamp)) {
-      // Evento estrictamente más antiguo que el último ya aplicado: se ignora para no regresionar el estado.
+      // Event strictly older than the last one already applied: ignored to avoid regressing the state.
       result = { created: false, updated: false, ignoredOutOfOrder: true };
     } else {
       const updates = ['last_event_type = ?', 'last_event_ts = ?', 'raw_messages = ?'];
@@ -86,7 +86,7 @@ async function persistEvent(pool, event) {
         updates.push('end_time = ?', "status = 'completed'");
         params.push(new Date(event.timestamp));
       }
-      // 'issue': solo se actualizan last_event_type/last_event_ts/raw_messages; 'status' queda intacto.
+      // 'issue': only last_event_type/last_event_ts/raw_messages are updated; 'status' remains untouched.
 
       params.push(String(event.transactionId));
       await connection.query(`UPDATE charging_sessions SET ${updates.join(', ')} WHERE transaction_id = ?`, params);

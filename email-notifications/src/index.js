@@ -9,12 +9,12 @@ function markHealthy() {
   try {
     fs.writeFileSync(config.healthFile, String(Date.now()));
   } catch (err) {
-    // No crítico.
+    // Not critical.
   }
 }
 
-// El healthcheck solo exige que el proceso esté vivo y escuchando; el estado detallado de RabbitMQ
-// se expone aparte en /status para que el Integration Monitor lo muestre sin tumbar el contenedor.
+// The healthcheck only requires the process to be alive and listening; detailed RabbitMQ status
+// is exposed separately in /status so the Integration Monitor can show it without killing the container.
 markHealthy();
 
 const internalApi = createInternalApi();
@@ -25,15 +25,15 @@ const cleanupInterval = setInterval(() => {
 }, config.cleanupIntervalMs);
 
 process.on('unhandledRejection', (reason) => {
-  logger.error('Promesa rechazada sin manejar', { error: reason instanceof Error ? reason.message : String(reason) });
+  logger.error('Unhandled rejected promise', { error: reason instanceof Error ? reason.message : String(reason) });
 });
 
 process.on('uncaughtException', (err) => {
-  logger.error('Excepción no capturada', { error: err.message });
+  logger.error('Uncaught exception', { error: err.message });
 });
 
 process.on('SIGTERM', () => {
-  logger.info('Apagando email-notifications', { signal: 'SIGTERM' });
+  logger.info('Shutting down email-notifications', { signal: 'SIGTERM' });
   clearInterval(cleanupInterval);
   internalApi.close();
   process.exit(0);

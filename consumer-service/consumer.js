@@ -26,7 +26,7 @@ const procesarMensaje = async (mensaje, mysqlConn) => {
    
     const datos = JSON.parse(mensaje.content.toString());
 
-    console.log(' MENSAJE RECIBIDO:');
+    console.log(' MESSAGE RECEIVED:');
     console.log(JSON.stringify(datos, null, 2));
 
    
@@ -44,7 +44,7 @@ const procesarMensaje = async (mensaje, mysqlConn) => {
     const sessionCpid = cpid || chargePointId;
 
     if (!sessionCpid) {
-      console.error(' Mensaje inválido: No tiene CPID ni chargePointId');
+      console.error(' Invalid message: no CPID or chargePointId');
       return;
     }
 
@@ -56,7 +56,7 @@ const procesarMensaje = async (mensaje, mysqlConn) => {
 
     if (sesionesExistentes.length === 0) {
       
-      console.log(` Creando nueva sesión para CPID: ${sessionCpid}`);
+      console.log(` Creating new session for CPID: ${sessionCpid}`);
 
       await mysqlConn.query(
         `INSERT INTO charging_sessions 
@@ -65,10 +65,10 @@ const procesarMensaje = async (mensaje, mysqlConn) => {
         [sessionCpid, sessionCpid, chargerId, initialSOC || 20, 'active', JSON.stringify(datos)]
       );
 
-      console.log(` Sesion creada en BD\n`);
+      console.log(` Session created in DB\n`);
     } else {
       
-      console.log(`🔄 Actualizando sesión existente: ${sessionCpid}`);
+      console.log(`🔄 Updating existing session: ${sessionCpid}`);
 
       const updateFields = [];
       const updateValues = [];
@@ -93,11 +93,11 @@ const procesarMensaje = async (mensaje, mysqlConn) => {
       if (updateFields.length > 0) {
         const query = `UPDATE charging_sessions SET ${updateFields.join(', ')} WHERE cpid = ?`;
         await mysqlConn.query(query, updateValues);
-        console.log(` sesion actualizada en BD\n`);
+        console.log(` session updated in DB\n`);
       }
     }
   } catch (error) {
-    console.error(' Error procesando mensaje:', error);
+    console.error(' Error processing message:', error);
   }
 };
 
@@ -109,22 +109,22 @@ const main = async () => {
 
   try {
    
-    console.log('🔌 Conectando a RabbitMQ...');
+    console.log('🔌 Connecting to RabbitMQ...');
     connection = await amqp.connect(RABBITMQ_URL);
     channel = await connection.createChannel();
-    console.log(' Conectado a RabbitMQ\n');
+    console.log(' Connected to RabbitMQ\n');
 
    
-    console.log('🔌 Conectando a MySQL...');
+    console.log('🔌 Connecting to MySQL...');
     mysqlConn = await createMySQLConnection();
-    console.log(' Conectado a MySQL\n');
+    console.log(' Connected to MySQL\n');
 
    
     await channel.assertQueue(QUEUE_NAME, { durable: true });
-    console.log(` Cola '${QUEUE_NAME}' lista\n`);
+    console.log(` Queue '${QUEUE_NAME}' ready\n`);
 
    
-    console.log(` Escuchando mensajes en cola '${QUEUE_NAME}'...\n`);
+    console.log(` Listening for messages on queue '${QUEUE_NAME}'...\n`);
 
     await channel.consume(QUEUE_NAME, async (mensaje) => {
       if (mensaje) {
@@ -135,7 +135,7 @@ const main = async () => {
     });
 
     
-    console.log('(Presiona Ctrl+C para salir)\n');
+    console.log('(Press Ctrl+C to exit)\n');
   } catch (error) {
     console.error(' Error:', error);
     process.exit(1);

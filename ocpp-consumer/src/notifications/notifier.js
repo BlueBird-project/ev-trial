@@ -1,8 +1,8 @@
-// Orquestador de notificaciones al conductor. Principios de diseño:
-//  - Solo notifica cuando existe un vínculo encuesta<->transacción CONFIRMADO (nunca sobre 'suggested'/'ambiguous').
-//  - El email vive en driver_contacts, separado de los eventos OCPP (ocpp_events_log/charging_sessions).
-//  - Deduplicado por (transaction_id, notification_type) vía UNIQUE en driver_notifications_outbox.
-//  - Email es opcional: si no hay contacto, se registra como 'skipped_no_email' sin error.
+// Driver notification orchestrator. Design principles:
+//  - Only notifies when a CONFIRMED survey<->transaction link exists (never over 'suggested'/'ambiguous').
+//  - The email lives in driver_contacts, separate from the OCPP events (ocpp_events_log/charging_sessions).
+//  - Deduplicated by (transaction_id, notification_type) via UNIQUE in driver_notifications_outbox.
+//  - Email is optional: if there is no contact, it is recorded as 'skipped_no_email' without error.
 const pool = require('../db');
 const logger = require('../logger');
 const { sendMail } = require('./mailer');
@@ -41,13 +41,13 @@ async function recordOutcome(transactionId, notificationType, status) {
 async function notifyDriver({ transactionId, notificationType }) {
   const existingStatus = await alreadyHandled(transactionId, notificationType);
   if (existingStatus === 'sent') {
-    logger.info('Notificación ya enviada anteriormente; se omite (evita duplicados)', { transactionId, notificationType });
+    logger.info('Notification already sent previously; skipping (avoids duplicates)', { transactionId, notificationType });
     return { status: 'already_sent' };
   }
 
   const trialSessionId = await findConfirmedTrialSession(transactionId);
   if (!trialSessionId) {
-    logger.info('Sin vínculo CONFIRMADO con encuesta; no se notifica (evita notificar a la persona equivocada)', {
+    logger.info('No CONFIRMED link with survey; not notifying (avoids notifying the wrong person)', {
       transactionId,
       notificationType,
     });
@@ -57,7 +57,7 @@ async function notifyDriver({ transactionId, notificationType }) {
 
   const email = await getContactEmail(trialSessionId);
   if (!email) {
-    logger.info('Encuesta sin email de contacto (campo opcional); no se notifica', { transactionId, notificationType });
+    logger.info('Survey has no contact email (optional field); not notifying', { transactionId, notificationType });
     await recordOutcome(transactionId, notificationType, 'skipped_no_email');
     return { status: 'skipped_no_email' };
   }
@@ -69,7 +69,7 @@ async function notifyDriver({ transactionId, notificationType }) {
     await recordOutcome(transactionId, notificationType, 'sent');
     return { status: 'sent' };
   } catch (err) {
-    logger.error('Fallo al enviar notificación', { transactionId, notificationType, error: err.message });
+    logger.error('Failed to send notification', { transactionId, notificationType, error: err.message });
     await recordOutcome(transactionId, notificationType, 'failed');
     return { status: 'failed' };
   }

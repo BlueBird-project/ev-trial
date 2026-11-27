@@ -1,19 +1,19 @@
-// Plantillas mínimas; solo texto genérico, SIN datos de OCPP sensibles ni payloads completos.
+// Minimal templates; generic text only, WITHOUT sensitive OCPP data or complete payloads.
 const SUBJECTS = {
-  session_started: 'Tu sesión de carga ha comenzado',
-  session_stopped: 'Tu sesión de carga ha finalizado',
-  session_issue: 'Incidencia detectada en tu sesión de carga',
+  session_started: 'Your charging session has started',
+  session_stopped: 'Your charging session has finished',
+  session_issue: 'An issue was detected during your charging session',
 };
 
 const BODIES = {
-  session_started: 'Hola,\n\nTu sesión de carga del piloto BlueBird ha comenzado correctamente.\n',
-  session_stopped: 'Hola,\n\nTu sesión de carga del piloto BlueBird ha finalizado.\n',
-  session_issue: 'Hola,\n\nSe ha detectado una incidencia durante tu sesión de carga. Nuestro equipo lo está revisando.\n',
+  session_started: 'Hello,\n\nYour BlueBird pilot charging session has started successfully.\n',
+  session_stopped: 'Hello,\n\nYour BlueBird pilot charging session has finished.\n',
+  session_issue: 'Hello,\n\nAn issue was detected during your charging session. Our team is looking into it.\n',
 };
 
 function buildNotification(notificationType) {
   if (!SUBJECTS[notificationType]) {
-    throw new Error(`Tipo de notificación desconocido: ${notificationType}`);
+    throw new Error(`Unknown notification type: ${notificationType}`);
   }
   return { subject: SUBJECTS[notificationType], text: BODIES[notificationType] };
 }

@@ -1,6 +1,6 @@
--- Migración 005: soporte para el "Integration Monitor" (demo controlada, nunca contra el sandbox real).
--- Añade un marcador explícito `is_demo` para poder identificar y limpiar ÚNICAMENTE datos de demostración,
--- sin tocar jamás encuestas o transacciones reales. Idempotente y no destructiva.
+-- Migration 005: support for the "Integration Monitor" (controlled demo, never against the real sandbox).
+-- Adds an explicit `is_demo` marker to identify and clean up ONLY demo data,
+-- never touching real surveys or transactions. Idempotent and non-destructive.
 
 USE ev_trial_demo;
 
@@ -27,4 +27,4 @@ CALL _add_column_if_missing_005('charging_sessions', 'is_demo', 'BOOLEAN NOT NUL
 
 DROP PROCEDURE IF EXISTS _add_column_if_missing_005;
 
-SELECT 'Migración 005_integration_monitor aplicada correctamente' AS message;
+SELECT 'Migration 005_integration_monitor applied successfully' AS message;

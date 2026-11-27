@@ -1,12 +1,12 @@
-// DEPRECADO (25/11/2026): superseded por el editor de plantillas persistente en MySQL
+// DEPRECATED (2026-11-25): superseded by the persistent template editor in MySQL
 // (backend/src/adminRoutes.ts + email-notifications/src/templateStore.js + templateRenderer.js).
-// Ningún código vivo importa ya este archivo; se conserva solo como referencia histórica de los
-// textos originales. No lo reactives: las plantillas reales ahora se gestionan desde Email Templates.
+// No live code imports this file anymore; it is kept only as a historical reference of the
+// original texts. Do not reactivate it: real templates are now managed from Email Templates.
 //
-// Plantillas provisionales de email, bilingües (alemán + inglés en el mismo mensaje). Textos
-// genéricos y fáciles de sustituir cuando Jorit/Mona envíen las versiones definitivas. No incluyen
-// instrucciones específicas de seguridad de los cargadores ni de resolución de incidencias (eso
-// debe proporcionarlo EWH), ni ningún dato personal más allá del número de conector.
+// Provisional, bilingual (German + English in the same message) email templates. Generic
+// texts, easy to replace once Jorit/Mona send the definitive versions. They do not include
+// specific charger safety instructions or issue-resolution guidance (that must be
+// provided by EWH), nor any personal data beyond the connector number.
 
 function wrapHtml({ titleDe, titleEn, bodyDe, bodyEn }) {
   return `<!DOCTYPE html>
@@ -49,7 +49,7 @@ function wrapHtml({ titleDe, titleEn, bodyDe, bodyEn }) {
 }
 
 function connectorLabel(connectorNumber) {
-  // ASCII simple a propósito (evita caracteres especiales que algunos clientes de correo renderizan mal).
+  // Plain ASCII on purpose (avoids special characters that some email clients render poorly).
   return connectorNumber ? `C${connectorNumber}` : 'n/a';
 }
 

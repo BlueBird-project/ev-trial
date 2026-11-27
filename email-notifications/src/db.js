@@ -1,8 +1,8 @@
 const mysql = require('mysql2/promise');
 const config = require('./config');
 
-// Uso exclusivo de lectura (consultar charging_session_links/charging_sessions, nunca email) más
-// la escritura de metadatos NO personales en driver_notifications_outbox (transaction_id/tipo/estado).
+// Read-only use (query charging_session_links/charging_sessions, never email) plus
+// writing NON-personal metadata to driver_notifications_outbox (transaction_id/type/status).
 const pool = mysql.createPool({
   host: config.db.host,
   user: config.db.user,

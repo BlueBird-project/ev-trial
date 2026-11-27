@@ -1,6 +1,6 @@
-// Outbox de notificaciones: reutiliza la tabla ya existente driver_notifications_outbox
-// (migraciones 001/003). Almacena ÚNICAMENTE metadatos no personales: transaction_id, tipo de
-// notificación y estado. Nunca la dirección de email ni el contenido del mensaje.
+// Notification outbox: reuses the already existing table driver_notifications_outbox
+// (migrations 001/003). Stores ONLY non-personal metadata: transaction_id, notification
+// type, and status. Never the email address nor the message content.
 const pool = require('./db');
 
 async function getStatus(transactionId, notificationType) {

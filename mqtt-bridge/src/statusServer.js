@@ -1,7 +1,7 @@
-// Servidor HTTP mínimo, SOLO para la red interna de Docker (no se publica al host en docker-compose).
-// Expone el estado real de la conexión MQTT para el Integration Monitor. No requiere autenticación
-// propia porque no es alcanzable desde fuera de la red `ev-network`; el control de acceso de cara
-// al usuario vive en el backend (único servicio expuesto al host que valida token de administrador).
+// Minimal HTTP server, ONLY for Docker's internal network (not published to the host in docker-compose).
+// Exposes the real MQTT connection state for the Integration Monitor. Requires no authentication
+// of its own because it's not reachable from outside the `ev-network`; user-facing access control
+// lives in the backend (the only service exposed to the host, which validates the admin token).
 const http = require('http');
 const fs = require('fs');
 const config = require('./config');

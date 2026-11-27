@@ -1,7 +1,7 @@
-// Pruebas E2E automatizadas (Fase 8) contra el entorno LOCAL (mosquitto-local + mqtt-bridge + ocpp-consumer + MySQL).
-// Requiere que el stack local ya esté levantado:
+// Automated E2E tests (Phase 8) against the LOCAL environment (mosquitto-local + mqtt-bridge + ocpp-consumer + MySQL).
+// Requires that the local stack is already up:
 //   docker compose -f docker-compose.yml -f docker-compose.mqtt-local.yml up -d --no-deps --build mosquitto-local mqtt-bridge ocpp-consumer
-// Ejecutar con: node scripts/e2e-test.js
+// Run with: node scripts/e2e-test.js
 const { execFileSync } = require('child_process');
 const path = require('path');
 const mysql = require('mysql2/promise');
@@ -21,8 +21,8 @@ async function main() {
     host: process.env.DB_HOST || 'localhost',
     port: Number(process.env.DB_PORT || 3307),
     user: process.env.DB_USER || 'root',
-    // Credencial de DESARROLLO LOCAL únicamente (la misma ya definida en docker-compose.yml para
-    // el contenedor `db`); configurable vía DB_PASSWORD para no hardcodearla en más de un sitio.
+    // LOCAL DEVELOPMENT credential only (the same one already defined in docker-compose.yml for
+    // the `db` container); configurable via DB_PASSWORD so it isn't hardcoded in more than one place.
     password: process.env.DB_PASSWORD || 'rootpassword123',
     database: process.env.DB_NAME || 'ev_trial_demo',
   });
@@ -32,49 +32,49 @@ async function main() {
     results.push({ name, pass: !!condition });
   }
 
-  // Limpieza previa de posibles restos de ejecuciones anteriores con los mismos transaction_id de prueba.
+  // Clean up any leftovers from previous runs that used the same test transaction_id values.
   const testTxIds = ['90001', '90002', '90003', '90004'];
   await pool.query(`DELETE FROM ocpp_events_log WHERE transaction_id IN (?)`, [testTxIds]);
   await pool.query(`DELETE FROM charging_session_links WHERE transaction_id IN (?)`, [testTxIds]);
   await pool.query(`DELETE FROM charging_sessions WHERE transaction_id IN (?)`, [testTxIds]);
 
-  // Escenario 1: encuesta normal (started/issue/stopped en C1-C4)
+  // Scenario 1: normal survey (started/issue/stopped on C1-C4)
   runSimulator('normal');
   await wait(2000);
   const [rows] = await pool.query(
     `SELECT transaction_id, status, connector_number FROM charging_sessions WHERE transaction_id IN (?) ORDER BY transaction_id`,
     [testTxIds]
   );
-  check('Escenario 1 (normal): 4 transacciones persistidas', rows.length === 4);
-  check('Escenario 1: C1 completed', rows.find((r) => r.transaction_id === '90001')?.status === 'completed');
+  check('Scenario 1 (normal): 4 transactions persisted', rows.length === 4);
+  check('Scenario 1: C1 completed', rows.find((r) => r.transaction_id === '90001')?.status === 'completed');
   check(
-    'Escenario 1: C2 con issue termina completed (issue no fuerza estado)',
+    'Scenario 1: C2 with issue ends up completed (issue does not force a status)',
     rows.find((r) => r.transaction_id === '90002')?.status === 'completed'
   );
 
-  // Escenario 7: evento started duplicado (idempotencia). El escenario "duplicate" publica el MISMO
-  // evento (id+event+transaction_id+ts) dos veces seguidas; mqtt-bridge debe descartar la segunda copia
-  // exacta, así que el audit log solo debe crecer en +1 (por el primero, que sí es un evento nuevo).
+  // Scenario 7: duplicate started event (idempotency). The "duplicate" scenario publishes the SAME
+  // event (id+event+transaction_id+ts) twice in a row; mqtt-bridge must discard the second exact
+  // copy, so the audit log should only grow by +1 (for the first one, which is a genuinely new event).
   const [beforeDup] = await pool.query(`SELECT COUNT(*) AS n FROM ocpp_events_log WHERE transaction_id = '90001'`);
   runSimulator('duplicate');
   await wait(1500);
   const [afterDup] = await pool.query(`SELECT COUNT(*) AS n FROM ocpp_events_log WHERE transaction_id = '90001'`);
-  check('Escenario 7 (duplicado exacto): la segunda copia no se persiste dos veces', afterDup[0].n === beforeDup[0].n + 1);
+  check('Scenario 7 (exact duplicate): the second copy is not persisted twice', afterDup[0].n === beforeDup[0].n + 1);
 
-  // Escenario 10: JSON malformado (no debe llegar a persistirse ni tumbar el servicio)
+  // Scenario 10: malformed JSON (must not be persisted nor crash the service)
   runSimulator('malformed');
   await wait(1000);
 
-  // Escenario 11: evento inesperado / campo ausente (debe descartarse en validación, no persistir)
+  // Scenario 11: unexpected event / missing field (must be discarded during validation, not persisted)
   runSimulator('unexpected');
   await wait(1500);
   const [c3] = await pool.query(`SELECT last_event_type FROM charging_sessions WHERE transaction_id = '90003'`);
   check(
-    'Escenarios 10/11: payloads inválidos no alteran charging_sessions existente',
+    'Scenarios 10/11: invalid payloads do not alter the existing charging_sessions row',
     c3.length === 1 && c3[0].last_event_type === 'stopped'
   );
 
-  // Correlación (Fase 3): candidato único -> suggested; sin candidatos -> sin vínculo
+  // Correlation (Phase 3): single candidate -> suggested; no candidates -> no link
   await pool.query(
     `INSERT INTO trial_sessions (session_id, charge_point_id, charger_number, payment_mode, charge_link_status, payment_confirmed_at)
      VALUES ('e2e-test-session', 'charger-1', 1, 'simulated', 'awaiting_charge_start', NOW())`
@@ -91,9 +91,9 @@ async function main() {
   );
   await wait(1500);
   const [link] = await pool.query(`SELECT link_status FROM charging_session_links WHERE transaction_id = '90005'`);
-  check('Fase 3: candidato único genera link_status=suggested', link.length === 1 && link[0].link_status === 'suggested');
+  check('Phase 3: single candidate generates link_status=suggested', link.length === 1 && link[0].link_status === 'suggested');
 
-  // Limpieza de datos de la prueba de correlación
+  // Clean up the correlation test data
   await pool.query(`DELETE FROM charging_session_links WHERE transaction_id = '90005'`);
   await pool.query(`DELETE FROM charging_sessions WHERE transaction_id = '90005'`);
   await pool.query(`DELETE FROM ocpp_events_log WHERE transaction_id = '90005'`);
@@ -101,17 +101,17 @@ async function main() {
 
   await pool.end();
 
-  console.log('\n=== Resultado de pruebas E2E (Fase 8) ===');
+  console.log('\n=== E2E test results (Phase 8) ===');
   let allPass = true;
   for (const r of results) {
     console.log(`${r.pass ? '✔' : '✘'} ${r.name}`);
     if (!r.pass) allPass = false;
   }
-  console.log(`\nTotal: ${results.length} | OK: ${results.filter((r) => r.pass).length} | FALLOS: ${results.filter((r) => !r.pass).length}`);
+  console.log(`\nTotal: ${results.length} | OK: ${results.filter((r) => r.pass).length} | FAILED: ${results.filter((r) => !r.pass).length}`);
   process.exit(allPass ? 0 : 1);
 }
 
 main().catch((err) => {
-  console.error('Error ejecutando las pruebas E2E:', err);
+  console.error('Error running E2E tests:', err);
   process.exit(1);
 });

@@ -1,12 +1,12 @@
-// Mapeo de la elección de flexibilidad del conductor al vocabulario exacto del contrato user_events.
+// Mapping of the driver's flexibility choice to the exact vocabulary of the user_events contract.
 const DURATION_TO_FLEX = { nein: 'noflex', '12h': 'flex_12h', '24h': 'flex_24h' };
 
 const pool = require('../db');
 const { buildUserEventPayload } = require('./builder');
 
-// Construye el payload de user_events a partir de una trial_session ya vinculada (CONFIRMADA).
-// CORRECCIÓN DE AUDITORÍA: `ts` debe ser el momento REAL de envío de la encuesta (survey_submitted_at,
-// fijado por el servidor en /decision o /direct-payment), NUNCA el instante en que se construye este paquete.
+// Builds the user_events payload from an already-linked (CONFIRMED) trial_session.
+// AUDIT FIX: `ts` must be the REAL moment the survey was submitted (survey_submitted_at,
+// set by the server in /decision or /direct-payment), NEVER the instant this packet is built.
 async function buildUserEventFromTrialSession({ transactionId, connectorNumber, trialSessionId }) {
   const [rows] = await pool.query(
     `SELECT survey_submitted_at, experimental_group, identity_type, message_shown, duration_range, soc, battery_capacity
@@ -15,13 +15,13 @@ async function buildUserEventFromTrialSession({ transactionId, connectorNumber, 
   );
 
   if (rows.length === 0) {
-    throw new Error(`trial_session no encontrada: ${trialSessionId}`);
+    throw new Error(`trial_session not found: ${trialSessionId}`);
   }
 
   const row = rows[0];
   if (!row.survey_submitted_at) {
     throw new Error(
-      `trial_session ${trialSessionId} no tiene survey_submitted_at registrado; no se puede construir un ts fiable`
+      `trial_session ${trialSessionId} has no survey_submitted_at recorded; a reliable ts cannot be built`
     );
   }
 

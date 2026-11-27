@@ -1,13 +1,13 @@
-# Entorno de pruebas MQTT local (sin TLS), para validar mqtt-bridge sin depender del sandbox de EWH.
-# Uso: docker compose -f docker-compose.yml -f docker-compose.mqtt-local.yml up -d --no-deps --build mosquitto-local mqtt-bridge
-# No usar este archivo para conectarse al sandbox real.
+# Local MQTT test environment (no TLS), to validate mqtt-bridge without depending on the EWH sandbox.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.mqtt-local.yml up -d --no-deps --build mosquitto-local mqtt-bridge
+# Do not use this file to connect to the real sandbox.
 services:
   mosquitto-local:
     image: eclipse-mosquitto:2
     container_name: ev_trial_mosquitto_local
     restart: unless-stopped
     ports:
-      - "127.0.0.1:1883:1883" # solo loopback, nunca expuesto a la red/Internet
+      - "127.0.0.1:1883:1883" # loopback only, never exposed to the network/Internet
     volumes:
       - ./mqtt-bridge/local-dev/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto_local_data:/mosquitto/data
@@ -26,8 +26,8 @@ services:
     depends_on:
       - mosquitto-local
 
-  # Integration Monitor: los controles de demo SOLO se activan en este override local,
-  # nunca en docker-compose.yml (que apunta al sandbox real).
+  # Integration Monitor: demo controls are ONLY enabled in this local override,
+  # never in docker-compose.yml (which points to the real sandbox).
   ocpp-consumer:
     environment:
       DEMO_CONTROLS_ENABLED: "true"
@@ -35,31 +35,31 @@ services:
     depends_on:
       - mosquitto-local
 
-  # Sesión local automática del Integration Monitor (sin pegar token a mano). Solo aquí.
+  # Integration Monitor's automatic local session (no need to paste a token by hand). Only here.
   backend:
     environment:
       ADMIN_LOCAL_AUTO_LOGIN: "true"
 
-  # Mailpit: servidor SMTP + visor web de pruebas, EXCLUSIVO de LOCAL DEMO. Nunca credenciales
-  # reales, nunca envíos fuera de este entorno local (Mailpit captura todo, no reenvía nada).
-  # Persistencia (auditada 2026-11-24): NO se monta ningún volumen y no se define MP_DATABASE, por
-  # lo que Mailpit usa su comportamiento por defecto documentado: "a local temporary file which is
+  # Mailpit: SMTP server + web test viewer, EXCLUSIVE to LOCAL DEMO. Never real
+  # credentials, never sends outside this local environment (Mailpit captures everything, forwards nothing).
+  # Persistence (audited 2026-11-24): no volume is mounted and MP_DATABASE is not set, so
+  # Mailpit uses its documented default behavior: "a local temporary file which is
   # auto-deleted when Mailpit exits" (https://mailpit.axllent.org/docs/configuration/runtime-options/).
-  # Es decir, los correos de prueba NO sobreviven a `docker compose down` (se destruye el contenedor).
-  # Aun así, el proveedor SMTP (aquí Mailpit, en producción el de EWH) puede, por su propia
-  # naturaleza, conservar copias mientras el proceso esté vivo: esto NO depende de nuestro código.
+  # In other words, test emails do NOT survive `docker compose down` (the container is destroyed).
+  # Even so, the SMTP provider (here Mailpit, in production EWH's) may, by its own
+  # nature, keep copies while the process is alive: this does NOT depend on our code.
   mailpit:
     image: axllent/mailpit:latest
     container_name: ev_trial_mailpit
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8025:8025" # UI web (visor de correos), solo loopback
-      - "127.0.0.1:1025:1025" # SMTP de pruebas, solo loopback
+      - "127.0.0.1:8025:8025" # web UI (email viewer), loopback only
+      - "127.0.0.1:1025:1025" # test SMTP, loopback only
     networks:
       - ev-network
 
-  # email-notifications en LOCAL DEMO: envía (a Mailpit, nunca a Internet) y permite códigos de
-  # incidencia ficticios para poder demostrar el flujo 'issue' sin esperar a Jorit/Mona.
+  # email-notifications in LOCAL DEMO: sends (to Mailpit, never to the Internet) and allows fake
+  # issue codes so the 'issue' flow can be demonstrated without waiting for Jorit/Mona.
   email-notifications:
     environment:
       EMAIL_MODE: local_demo
@@ -67,7 +67,7 @@ services:
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
       SMTP_SECURE: "false"
-      # Mailpit no soporta STARTTLS: se desactiva SOLO aquí, documentado, nunca contra un servidor real.
+      # Mailpit doesn't support STARTTLS: disabled ONLY here, documented, never against a real server.
       SMTP_REQUIRE_TLS: "false"
       ISSUE_TEST_CODES_ENABLED: "true"
     depends_on:

@@ -12,14 +12,14 @@ const PORT = 3001;
 app.use(cors());
 app.use(express.json());
 
-// --- Relay de notificaciones por email (opcional, nunca persistido aquí) ---
+// --- Email notification relay (optional, never persisted here) ---
 const EMAIL_NOTIFICATIONS_URL = process.env.EMAIL_NOTIFICATIONS_URL || 'http://email-notifications:8084';
 const INTERNAL_SERVICE_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || '';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Rate limiting anti-abuso para el endpoint público de registro de contacto (PRIORIDAD seguridad):
-// permitir destinatarios dinámicos NO debe permitir usar esta app como relay SMTP público. Límite
-// por IP y límite global independientes, en memoria (sin dependencias nuevas).
+// Anti-abuse rate limiting for the public contact registration endpoint (security PRIORITY):
+// allowing dynamic recipients must NOT allow this app to be used as a public SMTP relay. Independent
+// per-IP and global limits, in memory (no new dependencies).
 const EMAIL_REGISTRATION_WINDOW_MS = 60 * 1000;
 const MAX_EMAIL_REGISTRATIONS_PER_IP_PER_MINUTE = Number(process.env.MAX_EMAIL_REGISTRATIONS_PER_IP_PER_MINUTE || 5);
 const MAX_EMAIL_REGISTRATIONS_GLOBAL_PER_MINUTE = Number(process.env.MAX_EMAIL_REGISTRATIONS_GLOBAL_PER_MINUTE || 30);
@@ -182,9 +182,9 @@ app.post('/api/sessions/:sessionId/decision', async (req: Request, res: Response
       return res.status(400).json({ error: 'Invalid durationRange' });
     }
 
-    // survey_submitted_at es el momento REAL de envío de la encuesta (fijado por el servidor, no por el
-    // cliente): es el valor que debe usarse como `ts` al construir el paquete user_events. qr_scanned_at
-    // es solo informativo (momento del escaneo del QR, anterior y distinto al envío de la encuesta).
+    // survey_submitted_at is the REAL time the survey was submitted (set by the server, not by the
+    // client): it's the value that must be used as `ts` when building the user_events packet. qr_scanned_at
+    // is informational only (the moment the QR was scanned, earlier than and distinct from survey submission).
     await pool.query(
       `INSERT INTO trial_sessions
       (session_id, charge_point_id, experimental_group, identity_type, user_preference, message_shown, duration_range, qr_scanned_at, survey_submitted_at, created_at, completed_at)
@@ -232,7 +232,7 @@ app.post('/api/sessions/direct-payment', async (req: Request, res: Response) => 
     const chargerMatch = (chargePointId || '').match(/^charger-(\d+)$/);
     const chargerNumber = chargerMatch ? parseInt(chargerMatch[1], 10) : null;
 
-    // Igual que en /decision: survey_submitted_at es el momento real (servidor) de envío/skip de la encuesta.
+    // Same as in /decision: survey_submitted_at is the real (server-side) time of survey submission/skip.
     await pool.query(
       `INSERT INTO trial_sessions
       (session_id, charge_point_id, charger_number, experimental_group, identity_type, user_preference, message_shown, duration_range, qr_scanned_at, survey_submitted_at, created_at, completed_at)
@@ -260,9 +260,9 @@ app.post('/api/sessions/:sessionId/payment', async (req: Request, res: Response)
     const { chargerNumber } = req.body;
     if (chargerNumber != null) {
       const num = parseInt(chargerNumber, 10);
-      // Antes limitado a 1-4 (los 4 conectores fijos del sandbox de demo). Charger Management
-      // (26/11/2026) permite registrar cargadores/conectores adicionales desde el panel admin;
-      // el límite superior es solo una cota de cordura, no una restricción real del dominio.
+      // Previously limited to 1-4 (the 4 fixed connectors of the demo sandbox). Charger Management
+      // (2026-11-26) allows registering additional chargers/connectors from the admin panel;
+      // the upper limit is just a sanity bound, not a real domain restriction.
       if (Number.isInteger(num) && num >= 1 && num <= 999) {
         await pool.query(
           `UPDATE trial_sessions SET charger_number = ? WHERE session_id = ?`,
@@ -272,9 +272,9 @@ app.post('/api/sessions/:sessionId/payment', async (req: Request, res: Response)
       }
     }
 
-    // IMPORTANTE: este pago es SIMULADO (no hay pasarela real integrada). Se marca explícitamente
-    // payment_mode='simulated' y se habilita la ventana de correlación con eventos OCPP (Fase 3),
-    // sin que esto implique una confirmación real de pago.
+    // IMPORTANT: this payment is SIMULATED (no real payment gateway integrated). It's explicitly marked
+    // payment_mode='simulated' and the correlation window with OCPP events is enabled (Phase 3),
+    // without this implying a real payment confirmation.
     await pool.query(
       `UPDATE trial_sessions
        SET payment_confirmed_at = NOW(), payment_mode = 'simulated', charge_link_status = 'awaiting_charge_start'
@@ -319,17 +319,17 @@ app.delete('/api/sessions', async (req: Request, res: Response) => {
   }
 });
 
-// Captura OPCIONAL de email para notificaciones de la sesión de carga (reunión 23/11/2026).
-// IMPORTANTE: este handler NUNCA debe loguear req.body (contiene una dirección de email). El
-// backend no persiste el email en ningún sitio: solo lo reenvía al servicio desacoplado
-// email-notifications (RAM exclusivamente), autenticado con un secreto de red interna.
+// OPTIONAL email capture for charging session notifications (meeting 2026-11-23).
+// IMPORTANT: this handler must NEVER log req.body (it contains an email address). The
+// backend does not persist the email anywhere: it only relays it to the decoupled
+// email-notifications service (RAM only), authenticated with an internal network secret.
 app.post('/api/sessions/:sessionId/email-notification', async (req: Request, res: Response) => {
   try {
     const { sessionId } = req.params;
     const { email, consent } = req.body;
 
     if (consent !== true || !email) {
-      // El conductor no quiso notificaciones o no proporcionó email: flujo válido, no es un error.
+      // The driver didn't want notifications or didn't provide an email: valid flow, not an error.
       res.json({ status: 'skipped' });
       return;
     }
@@ -354,7 +354,7 @@ app.post('/api/sessions/:sessionId/email-notification', async (req: Request, res
 
     res.json({ status: result.ok ? 'success' : 'unavailable' });
   } catch (error) {
-    // `error` es la excepción de red/par:nunca contiene el email (no se referencia aquí).
+    // `error` is the network/peer exception: it never contains the email (not referenced here).
     console.error('Error registering email notification contact');
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -363,10 +363,10 @@ app.post('/api/sessions/:sessionId/email-notification', async (req: Request, res
 registerAdminRoutes(app, pool);
 registerChargerRoutes(app, pool);
 
-// --- Charger Management (petición Eduardo/Jorit 26/11/2026): resolución pública de /bluebird/:hash ---
-// Ruta PÚBLICA (sin autenticación): el flujo abierto desde un QR nunca debe requerir sesión de
-// administrador. Solo expone lo estrictamente necesario para continuar el flujo de encuesta/pago
-// (nunca credenciales, nunca datos de otros cargadores).
+// --- Charger Management (Eduardo/Jorit request, 26/11/2026): public resolution of /bluebird/:hash ---
+// PUBLIC route (no authentication): the flow opened from a QR code must never require an admin
+// session. Only exposes what is strictly necessary to continue the survey/payment flow (never
+// credentials, never other chargers' data).
 app.get('/api/chargers/public/:hash', async (req: Request, res: Response) => {
   try {
     const { hash } = req.params;
@@ -390,9 +390,10 @@ app.get('/api/chargers/public/:hash', async (req: Request, res: Response) => {
       [charger.id]
     );
     if (connectorRows.length === 0) {
-      // Cargador activo pero sin ningún conector activo configurado: mismo mensaje que "inactivo"
-      // de cara al conductor (nada que ofrecer), sin revelar detalles internos de configuración.
-      res.status(404).json({ error: 'inactive' });
+      // Active charger, but still a draft (no connector assigned yet, e.g. OCPP mapping pending).
+      // Distinct reason from 'inactive' so the frontend can show accurate guidance instead of
+      // implying the charger was deliberately switched off.
+      res.status(404).json({ error: 'no_connectors' });
       return;
     }
     res.json({
@@ -401,7 +402,7 @@ app.get('/api/chargers/public/:hash', async (req: Request, res: Response) => {
       connectors: connectorRows.map((r: any) => ({ connectorNumber: r.connector_number, label: r.label })),
     });
   } catch (error) {
-    console.error('Error resolviendo cargador público:', error);
+    console.error('Error resolving public charger:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

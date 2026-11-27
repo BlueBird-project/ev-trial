@@ -1,29 +1,36 @@
-// Charger Management (petición Eduardo/Jorit 26/11/2026): gestión dinámica de hoteles, cargadores
-// y conectores desde el panel admin, con identificadores QR públicos persistentes. Jorit podrá
-// añadir hoteles/cargadores nuevos sin tocar código ni reconstruir Docker.
+// Charger Management (Eduardo/Jorit request, 26-27/11/2026): dynamic hotel/charger/connector
+// administration with persistent public QR identifiers. Jorit can add hotels and chargers from the
+// admin panel without touching code or rebuilding Docker.
 //
-// IMPORTANTE: un "cargador" (con su propio hash público) NO es lo mismo que un "conector OCPP"
-// (connector_number). El sandbox actual de EWH solo emite eventos para connector_number 1-4 (ver
-// mqtt-bridge/src/validator.js: CONNECTOR_SESSION_ID_REGEX = /^plb_cs_c([1-4])_session$/) — esta
-// restricción es del sandbox real de EWH, no de este código, y no se intenta eludir aquí. Esta
-// gestión de cargadores es un nivel de organización/QR por ENCIMA del mismo connector_number que ya
-// usan charging_sessions/ocpp_events_log/trial_sessions: no se toca ninguna tabla ni lógica de
-// correlación existente.
+// IMPORTANT: a "charger" (with its own public hash) is NOT the same thing as an "OCPP connector"
+// (connector_number). The current EWH sandbox only emits events for connector_number 1-4 (see
+// mqtt-bridge/src/validator.js: CONNECTOR_SESSION_ID_REGEX = /^plb_cs_c([1-4])_session$/) — this is
+// a constraint of EWH's real sandbox, not of this code, and is never worked around here. Charger
+// Management is an organisational/QR layer ON TOP OF the same connector_number already used by
+// charging_sessions/ocpp_events_log/trial_sessions: no existing table or correlation logic is
+// modified by this file.
 //
-// Tres identificadores DISTINTOS, para evitar confundirlos (hallazgo 26/11/2026):
-// 1. `chargers.public_hash` (p. ej. "vbm403rxu3"): identificador PÚBLICO del QR, generado aquí,
-//    aleatorio. Solo sirve para resolver /bluebird/:hash al cargador correcto. Viaja hasta
-//    `trial_sessions.charge_point_id` como una ETIQUETA de origen de sesión (auditoría/histórico),
-//    pero la correlación OCPP NUNCA lo lee ni lo necesita.
-// 2. `chargers.ocpp_charge_point_label`: campo LIBRE, documentacional. El contrato MQTT confirmado
-//    por Jorit (docs/CONTRACTS.md) no incluye ningún identificador de punto de carga en el payload,
-//    así que este campo no se valida ni se cruza con nada que llegue por MQTT. Útil como nota
-//    humana hasta que EWH confirme un identificador técnico real.
-// 3. `charger_connectors.connector_number`: el ÚNICO identificador que participa en la correlación
-//    real (= el mismo valor que `trial_sessions.charger_number`/`charging_sessions.connector_number`
-//    de siempre). Por eso `assertNoActiveConnectorCollision` (más abajo) impide que dos cargadores
-//    ACTIVOS distintos compartan el mismo número: sería indistinguible para
-//    `ocpp-consumer/src/correlation.js`, que no conoce ni el hash ni la etiqueta OCPP.
+// Three DISTINCT identifiers, kept deliberately separate (finding 26/11/2026):
+// 1. `chargers.public_hash` (e.g. "vbm403rxu3"): the PUBLIC QR identifier, generated here,
+//    random. Only used to resolve /bluebird/:hash to the right charger. It travels as far as
+//    `trial_sessions.charge_point_id` as a session-origin LABEL (audit/history), but OCPP
+//    correlation never reads it or needs it.
+// 2. `chargers.ocpp_charge_point_label`: a FREE, documentational field. The MQTT contract confirmed
+//    by Jorit (docs/CONTRACTS.md) does not include any charge-point identifier in the payload, so
+//    this field is never validated or matched against anything coming from MQTT. Useful as a human
+//    note until EWH confirms a real technical identifier.
+// 3. `charger_connectors.connector_number`: the ONLY identifier that participates in real
+//    correlation (= the same value as `trial_sessions.charger_number`/`charging_sessions.connector_number`
+//    as always). That's why `assertNoActiveConnectorCollision` (below) prevents two different ACTIVE
+//    chargers from sharing the same number: it would be indistinguishable to
+//    `ocpp-consumer/src/correlation.js`, which knows neither the hash nor the OCPP label.
+//
+// Finding 27/11/2026 (Eduardo's demo with "Hotel Inetum"): the "+ New charger" form used to require
+// at least one connector, defaulting to connector number 1 — which immediately collided with the
+// already-active demo charger C1. Chargers can now be created with ZERO connectors ("draft" /
+// "OCPP pending" state): they get a working public hash/QR code immediately, but cannot receive any
+// real OCPP correlation, email notification or user_event until an administrator explicitly assigns
+// a connector number (at which point the same collision guard applies, exactly as before).
 import crypto from 'crypto';
 import { randomUUID } from 'crypto';
 import QRCode from 'qrcode';
@@ -31,19 +38,64 @@ import { Request, Response, Express } from 'express';
 import type { Pool } from 'mysql2/promise';
 import { requireAdminToken } from './adminRoutes';
 
-// URL pública base usada para construir la URL de cada QR (/bluebird/:hash). Configurable por
-// entorno (nunca hardcodeada en el frontend): localhost en desarrollo, el dominio real de EWH
-// (https://laden.energiewendeinfrastruktur.de) en el despliegue futuro. Única fuente de verdad:
-// tanto la imagen QR como el texto "Copy URL" en el panel admin se generan a partir de este mismo
-// valor, para garantizar que ambos coincidan siempre con lo que realmente sirve el proxy.
-const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || 'http://localhost:5173').replace(/\/+$/, '');
+const DEFAULT_PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || 'http://localhost:5173').replace(/\/+$/, '');
+const PUBLIC_BASE_URL_SETTING_KEY = 'public_base_url';
+
+// Single source of truth for the public base URL used to build every QR code / "Copy URL" value.
+// Reads the admin-configurable value from MySQL (app_settings) so changes take effect immediately,
+// without rebuilding or restarting Docker. Falls back to the PUBLIC_BASE_URL environment variable
+// only if the settings table has no row yet (should not normally happen after migration 009 runs).
+async function getPublicBaseUrl(pool: Pool): Promise<string> {
+  const [rows]: any = await pool.query('SELECT setting_value FROM app_settings WHERE setting_key = ? LIMIT 1', [
+    PUBLIC_BASE_URL_SETTING_KEY,
+  ]);
+  if (rows.length > 0 && rows[0].setting_value) {
+    return String(rows[0].setting_value).replace(/\/+$/, '');
+  }
+  return DEFAULT_PUBLIC_BASE_URL;
+}
+
+// Validates an admin-submitted public base URL before it is persisted. Deliberately strict: this
+// value is later concatenated into every QR code and "Copy URL" link, so it must never allow script
+// injection, open-redirect tricks (embedded credentials, unexpected schemes) or garbage input.
+function validatePublicBaseUrl(input: unknown): { ok: true; normalized: string } | { ok: false; error: string } {
+  if (typeof input !== 'string' || !input.trim()) {
+    return { ok: false, error: 'Public Base URL is required.' };
+  }
+  const trimmed = input.trim();
+  if (trimmed.length > 500) {
+    return { ok: false, error: 'Public Base URL is too long (max 500 characters).' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Invalid URL. Example: https://laden.energiewendeinfrastruktur.de or http://localhost:5173' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, error: 'Only http:// and https:// URLs are allowed.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'The URL must not contain a username or password.' };
+  }
+  if (!parsed.hostname) {
+    return { ok: false, error: 'The URL must include a valid hostname.' };
+  }
+  if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
+    return { ok: false, error: 'The Public Base URL must not include a path, query string or fragment — only scheme + host (+ optional port).' };
+  }
+  // Normalized form: scheme + host(+port), no trailing slash. This exact string is what gets
+  // prefixed to "/bluebird/:hash" everywhere (QR image content and the "Copy URL" field).
+  const normalized = `${parsed.protocol}//${parsed.host}`;
+  return { ok: true, normalized };
+}
 
 const HASH_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const HASH_LENGTH = 10;
 
-// Generación criptográficamente segura (crypto.randomBytes), no determinista, no derivada de
-// ningún dato del cargador. El identificador resultante NO es una contraseña ni sustituye ningún
-// control de acceso administrativo: solo identifica públicamente qué cargador abrir.
+// Cryptographically secure generation (crypto.randomBytes), not deterministic, not derived from
+// any charger data. The resulting identifier is NOT a password and does not replace any
+// administrative access control — it only publicly identifies which charger to open.
 function randomHash(length = HASH_LENGTH): string {
   const bytes = crypto.randomBytes(length);
   let result = '';
@@ -59,24 +111,26 @@ async function generateUniqueHash(pool: Pool): Promise<string> {
     const [rows]: any = await pool.query('SELECT 1 FROM chargers WHERE public_hash = ? LIMIT 1', [candidate]);
     if (rows.length === 0) return candidate;
   }
-  // Astronómicamente improbable (36^10 combinaciones): si ocurre, algo está mal configurado.
-  throw new Error('No se pudo generar un identificador único tras varios intentos');
+  // Astronomically unlikely (36^10 combinations): if this ever happens, something is misconfigured.
+  throw new Error('Could not generate a unique identifier after several attempts');
 }
 
-function publicUrlFor(hash: string): string {
-  return `${PUBLIC_BASE_URL}/bluebird/${hash}`;
+async function publicUrlFor(pool: Pool, hash: string): Promise<string> {
+  const base = await getPublicBaseUrl(pool);
+  return `${base}/bluebird/${hash}`;
 }
 
-// --- Salvaguarda de correlación OCPP (hallazgo 26/11/2026, ver docs/PENDING_DECISIONS.md #12) ---
-// El contrato MQTT confirmado por Jorit (docs/CONTRACTS.md) solo expone, por evento, un número de
-// conector global (`id: "plb_cs_c<1-4>_session"`) — ningún identificador de punto de carga/estación
-// acompaña al evento. `ocpp-consumer/src/correlation.js` (attemptCorrelation) busca candidatos
-// ÚNICAMENTE por `trial_sessions.charger_number = connectorNumber`, sin ningún otro criterio: no
-// tiene forma de saber "de qué cargador físico" vino un evento más allá del número de conector.
-// Por tanto, dos cargadores ACTIVOS distintos que reutilicen el mismo connector_number serían
-// indistinguibles para la correlación real (riesgo de mezclar sesiones/correos entre cargadores
-// distintos). En vez de intentar "adivinar" la correlación después, esta función bloquea la
-// configuración insegura en el momento de crear/editar/activar un cargador.
+// --- OCPP correlation safeguard (finding 26/11/2026, see docs/PENDING_DECISIONS.md #12) ---
+// The MQTT contract confirmed by Jorit (docs/CONTRACTS.md) only exposes, per event, a global
+// connector number (`id: "plb_cs_c<1-4>_session"`) — no charge-point/station identifier accompanies
+// the event. `ocpp-consumer/src/correlation.js` (attemptCorrelation) looks for candidates ONLY by
+// `trial_sessions.charger_number = connectorNumber`, with no other criterion: it has no way to know
+// "which physical charger" an event came from beyond the connector number. Therefore, two different
+// ACTIVE chargers reusing the same connector_number would be indistinguishable for real correlation
+// (real risk of mixing up surveys/emails between different chargers). This function blocks that
+// unsafe configuration at the moment a charger is created/edited/activated — it does NOT block
+// creating a charger with no connectors at all (a "draft"), since a charger with zero connectors
+// can never be matched by any real OCPP event in the first place.
 async function assertNoActiveConnectorCollision(
   pool: Pool,
   excludeChargerId: string | null,
@@ -105,18 +159,64 @@ async function assertNoActiveConnectorCollision(
   if (rows.length === 0) return null;
   const conflict = rows[0];
   return (
-    `El conector ${conflict.connector_number} ya está activo en otro cargador ("${conflict.charger_name}"). ` +
-    `El contrato OCPP actual no incluye ningún identificador de punto de carga junto al número de conector ` +
-    `(ver docs/CONTRACTS.md), por lo que no es posible distinguir de forma segura los eventos started/stopped ` +
-    `de dos cargadores activos con el mismo número. Desactiva primero el otro cargador, archívalo, o usa un ` +
-    `número de conector distinto.`
+    `Connector ${conflict.connector_number} is already active on another charger ("${conflict.charger_name}"). ` +
+    `The current OCPP contract has no charge-point identifier alongside the connector number (see docs/CONTRACTS.md), ` +
+    `so it is not possible to safely tell apart started/stopped events from two active chargers sharing the same ` +
+    `number. Deactivate or archive the other charger first, choose a different connector number, or leave this ` +
+    `charger without a connector for now (it can be assigned later).`
   );
 }
 
 export function registerChargerRoutes(app: Express, pool: Pool) {
   const router = app;
 
-  // --- Hoteles / sites ---
+  // --- Global settings ---
+  router.get('/api/admin/settings/public-base-url', requireAdminToken, async (_req: Request, res: Response) => {
+    try {
+      const [rows]: any = await pool.query('SELECT setting_value, updated_at, updated_by FROM app_settings WHERE setting_key = ?', [
+        PUBLIC_BASE_URL_SETTING_KEY,
+      ]);
+      if (rows.length === 0) {
+        res.json({ publicBaseUrl: DEFAULT_PUBLIC_BASE_URL, source: 'environment-default', updatedAt: null, updatedBy: null });
+        return;
+      }
+      res.json({
+        publicBaseUrl: String(rows[0].setting_value).replace(/\/+$/, ''),
+        source: 'database',
+        updatedAt: rows[0].updated_at,
+        updatedBy: rows[0].updated_by,
+      });
+    } catch (error) {
+      console.error('Error reading public base URL setting:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  router.put('/api/admin/settings/public-base-url', requireAdminToken, async (req: Request, res: Response) => {
+    try {
+      const validation = validatePublicBaseUrl(req.body?.publicBaseUrl);
+      if (!validation.ok) {
+        res.status(400).json({ error: validation.error });
+        return;
+      }
+      const updatedBy = typeof req.body?.updatedBy === 'string' ? req.body.updatedBy.trim().slice(0, 100) || null : null;
+      await pool.query(
+        `INSERT INTO app_settings (setting_key, setting_value, updated_by) VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by)`,
+        [PUBLIC_BASE_URL_SETTING_KEY, validation.normalized, updatedBy]
+      );
+      res.json({
+        status: 'success',
+        publicBaseUrl: validation.normalized,
+        note: 'This only changes how QR codes/links are generated. It does not deploy the application, configure DNS, or make the domain reachable — that is handled separately by whoever manages the server/proxy.',
+      });
+    } catch (error) {
+      console.error('Error saving public base URL setting:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // --- Hotels / sites ---
   router.get('/api/admin/hotels', requireAdminToken, async (_req: Request, res: Response) => {
     try {
       const [rows] = await pool.query(
@@ -126,7 +226,7 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
       );
       res.json({ hotels: rows });
     } catch (error) {
-      console.error('Error listando hoteles:', error);
+      console.error('Error listing hotels:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -135,14 +235,14 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
     try {
       const { name } = req.body;
       if (!name?.trim()) {
-        res.status(400).json({ error: 'name es obligatorio' });
+        res.status(400).json({ error: 'Hotel name is required.' });
         return;
       }
       const id = randomUUID();
       await pool.query(`INSERT INTO hotels (id, name, is_demo) VALUES (?, ?, FALSE)`, [id, name.trim()]);
       res.status(201).json({ id });
     } catch (error) {
-      console.error('Error creando hotel:', error);
+      console.error('Error creating hotel:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -151,22 +251,49 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
     try {
       const { name } = req.body;
       if (!name?.trim()) {
-        res.status(400).json({ error: 'name es obligatorio' });
+        res.status(400).json({ error: 'Hotel name is required.' });
         return;
       }
       const [result]: any = await pool.query(`UPDATE hotels SET name = ? WHERE id = ?`, [name.trim(), req.params.id]);
       if (result.affectedRows === 0) {
-        res.status(404).json({ error: 'Hotel no encontrado' });
+        res.status(404).json({ error: 'Hotel not found.' });
         return;
       }
       res.json({ status: 'success' });
     } catch (error) {
-      console.error('Error actualizando hotel:', error);
+      console.error('Error updating hotel:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // --- Cargadores ---
+  // Read-only guidance for the "+ New charger" / connector editing UI: which connector numbers are
+  // currently active, and on which charger, so an administrator can pick a free number up front
+  // instead of hitting a collision error after submitting the form.
+  router.get('/api/admin/chargers/connector-usage', requireAdminToken, async (_req: Request, res: Response) => {
+    try {
+      const [rows] = await pool.query(
+        `SELECT cc.connector_number, c.id AS charger_id, c.name AS charger_name, h.name AS hotel_name
+         FROM charger_connectors cc
+         JOIN chargers c ON c.id = cc.charger_id
+         JOIN hotels h ON h.id = c.hotel_id
+         WHERE cc.is_active = TRUE AND c.is_active = TRUE AND c.archived_at IS NULL
+         ORDER BY cc.connector_number ASC`
+      );
+      res.json({
+        inUse: (rows as any[]).map((r) => ({
+          connectorNumber: r.connector_number,
+          chargerId: r.charger_id,
+          chargerName: r.charger_name,
+          hotelName: r.hotel_name,
+        })),
+      });
+    } catch (error) {
+      console.error('Error listing connector usage:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // --- Chargers ---
   router.get('/api/admin/chargers', requireAdminToken, async (req: Request, res: Response) => {
     try {
       const includeArchived = req.query.includeArchived === 'true';
@@ -186,24 +313,31 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
         list.push({ connectorNumber: row.connector_number, label: row.label, isActive: Boolean(row.is_active) });
         connectorsByCharger.set(row.charger_id, list);
       }
-      const chargers = chargerRows.map((c: any) => ({
-        id: c.id,
-        hotelId: c.hotel_id,
-        hotelName: c.hotel_name,
-        name: c.name,
-        publicHash: c.public_hash,
-        publicUrl: publicUrlFor(c.public_hash),
-        ocppChargePointLabel: c.ocpp_charge_point_label,
-        isActive: Boolean(c.is_active),
-        isDemo: Boolean(c.is_demo),
-        archivedAt: c.archived_at,
-        createdAt: c.created_at,
-        updatedAt: c.updated_at,
-        connectors: connectorsByCharger.get(c.id) || [],
-      }));
+      const base = await getPublicBaseUrl(pool);
+      const chargers = chargerRows.map((c: any) => {
+        const connectors = connectorsByCharger.get(c.id) || [];
+        return {
+          id: c.id,
+          hotelId: c.hotel_id,
+          hotelName: c.hotel_name,
+          name: c.name,
+          publicHash: c.public_hash,
+          publicUrl: `${base}/bluebird/${c.public_hash}`,
+          ocppChargePointLabel: c.ocpp_charge_point_label,
+          isActive: Boolean(c.is_active),
+          isDemo: Boolean(c.is_demo),
+          archivedAt: c.archived_at,
+          createdAt: c.created_at,
+          updatedAt: c.updated_at,
+          connectors,
+          // Draft/pending: registered and QR-ready, but cannot receive any real OCPP correlation,
+          // email notification or user_event yet because no connector number is assigned.
+          ocppStatus: connectors.length === 0 ? 'draft' : 'mapped',
+        };
+      });
       res.json({ chargers });
     } catch (error) {
-      console.error('Error listando cargadores:', error);
+      console.error('Error listing chargers:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -215,7 +349,7 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
         [req.params.id]
       );
       if (rows.length === 0) {
-        res.status(404).json({ error: 'Cargador no encontrado' });
+        res.status(404).json({ error: 'Charger not found.' });
         return;
       }
       const c = rows[0];
@@ -230,7 +364,7 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
           hotelName: c.hotel_name,
           name: c.name,
           publicHash: c.public_hash,
-          publicUrl: publicUrlFor(c.public_hash),
+          publicUrl: await publicUrlFor(pool, c.public_hash),
           ocppChargePointLabel: c.ocpp_charge_point_label,
           isActive: Boolean(c.is_active),
           isDemo: Boolean(c.is_demo),
@@ -239,7 +373,7 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
         },
       });
     } catch (error) {
-      console.error('Error obteniendo cargador:', error);
+      console.error('Error fetching charger:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -248,29 +382,28 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
     try {
       const { hotelId, name, ocppChargePointLabel, connectors } = req.body;
       if (!hotelId || !name?.trim()) {
-        res.status(400).json({ error: 'hotelId y name son obligatorios' });
+        res.status(400).json({ error: 'Hotel and charger name are required.' });
         return;
       }
+      // Connectors are OPTIONAL: a charger can be registered as a draft (no OCPP connector
+      // assigned yet) and still get a working public hash/QR code immediately. See file header.
       const connectorList = Array.isArray(connectors) ? connectors : [];
-      if (connectorList.length === 0) {
-        res.status(400).json({ error: 'Debe especificar al menos un conector (connectorNumber)' });
-        return;
-      }
       for (const conn of connectorList) {
         const num = Number(conn?.connectorNumber);
         if (!Number.isInteger(num) || num < 1) {
-          res.status(400).json({ error: 'Cada conector requiere un connectorNumber entero válido (>=1)' });
+          res.status(400).json({ error: 'Each connector needs a valid whole connector number (1 or greater).' });
           return;
         }
       }
 
       const [hotelRows]: any = await pool.query('SELECT 1 FROM hotels WHERE id = ?', [hotelId]);
       if (hotelRows.length === 0) {
-        res.status(404).json({ error: 'Hotel no encontrado' });
+        res.status(404).json({ error: 'Hotel not found.' });
         return;
       }
 
-      // Cargadores nuevos se crean ACTIVOS por defecto: verificar ANTES de insertar nada.
+      // New chargers are created ACTIVE by default: check for collisions BEFORE inserting anything.
+      // Skipped entirely when connectorList is empty (a draft charger can never collide).
       const collision = await assertNoActiveConnectorCollision(
         pool,
         null,
@@ -294,13 +427,14 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
           [id, Number(conn.connectorNumber), conn.label?.trim() || null]
         );
       }
-      res.status(201).json({ id, publicHash: hash, publicUrl: publicUrlFor(hash) });
+      const publicUrl = await publicUrlFor(pool, hash);
+      res.status(201).json({ id, publicHash: hash, publicUrl, ocppStatus: connectorList.length === 0 ? 'draft' : 'mapped' });
     } catch (error: any) {
       if (error?.code === 'ER_DUP_ENTRY') {
-        res.status(409).json({ error: 'Ya existe un conector con ese número para este cargador' });
+        res.status(409).json({ error: 'A connector with that number already exists for this charger.' });
         return;
       }
-      console.error('Error creando cargador:', error);
+      console.error('Error creating charger:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -309,12 +443,12 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
     try {
       const { name, ocppChargePointLabel, connectors } = req.body;
       if (!name?.trim()) {
-        res.status(400).json({ error: 'name es obligatorio' });
+        res.status(400).json({ error: 'Charger name is required.' });
         return;
       }
       const [existing]: any = await pool.query('SELECT is_active FROM chargers WHERE id = ?', [req.params.id]);
       if (existing.length === 0) {
-        res.status(404).json({ error: 'Cargador no encontrado' });
+        res.status(404).json({ error: 'Charger not found.' });
         return;
       }
       await pool.query(`UPDATE chargers SET name = ?, ocpp_charge_point_label = ? WHERE id = ?`, [
@@ -324,19 +458,16 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
       ]);
 
       if (Array.isArray(connectors)) {
-        if (connectors.length === 0) {
-          res.status(400).json({ error: 'Debe conservar al menos un conector' });
-          return;
-        }
+        // Empty array is allowed: it turns the charger back into a draft (no connector assigned).
         for (const conn of connectors) {
           const num = Number(conn?.connectorNumber);
           if (!Number.isInteger(num) || num < 1) {
-            res.status(400).json({ error: 'Cada conector requiere un connectorNumber entero válido (>=1)' });
+            res.status(400).json({ error: 'Each connector needs a valid whole connector number (1 or greater).' });
             return;
           }
         }
-        // Solo importa colisionar con otro cargador si ESTE cargador está activo y el conector
-        // quedaría activo tras el cambio: un cargador/conector inactivo no recibe tráfico real.
+        // Only matters to check collisions if THIS charger is active and the connector would stay
+        // active after the change: an inactive charger/connector never receives real traffic.
         if (existing[0].is_active) {
           const activeNumbers = connectors.filter((c: any) => c.isActive !== false).map((c: any) => Number(c.connectorNumber));
           const collision = await assertNoActiveConnectorCollision(pool, req.params.id, activeNumbers);
@@ -345,9 +476,9 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
             return;
           }
         }
-        // Reemplazo simple de la lista de conectores (igual de válido que un diff, y mucho más
-        // simple de razonar); no afecta a trial_sessions/charging_sessions ya existentes, que
-        // referencian directamente el connector_number, no esta tabla.
+        // Simple replace of the connector list (as valid as a diff, and much simpler to reason
+        // about); does not affect existing trial_sessions/charging_sessions, which reference the
+        // connector_number directly, not this table.
         await pool.query('DELETE FROM charger_connectors WHERE charger_id = ?', [req.params.id]);
         for (const conn of connectors) {
           await pool.query(
@@ -359,10 +490,10 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
       res.json({ status: 'success' });
     } catch (error: any) {
       if (error?.code === 'ER_DUP_ENTRY') {
-        res.status(409).json({ error: 'Conectores duplicados (connectorNumber repetido)' });
+        res.status(409).json({ error: 'Duplicate connector number for this charger.' });
         return;
       }
-      console.error('Error actualizando cargador:', error);
+      console.error('Error updating charger:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -390,36 +521,36 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
         req.params.id,
       ]);
       if (result.affectedRows === 0) {
-        res.status(404).json({ error: 'Cargador no encontrado o archivado' });
+        res.status(404).json({ error: 'Charger not found or already archived.' });
         return;
       }
       res.json({ status: 'success' });
     } catch (error) {
-      console.error('Error cambiando estado del cargador:', error);
+      console.error('Error changing charger status:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // Regenerar hash: acción administrativa explícita. Los QR/URLs ya impresos con el hash anterior
-  // dejarán de funcionar (advertencia mostrada en el frontend antes de confirmar).
+  // Regenerate hash: explicit administrative action. QR codes already printed with the previous
+  // hash will stop working (warning shown in the frontend before confirming).
   router.post('/api/admin/chargers/:id/regenerate-hash', requireAdminToken, async (req: Request, res: Response) => {
     try {
       const [existing]: any = await pool.query('SELECT 1 FROM chargers WHERE id = ?', [req.params.id]);
       if (existing.length === 0) {
-        res.status(404).json({ error: 'Cargador no encontrado' });
+        res.status(404).json({ error: 'Charger not found.' });
         return;
       }
       const hash = await generateUniqueHash(pool);
       await pool.query('UPDATE chargers SET public_hash = ? WHERE id = ?', [hash, req.params.id]);
-      res.json({ publicHash: hash, publicUrl: publicUrlFor(hash) });
+      res.json({ publicHash: hash, publicUrl: await publicUrlFor(pool, hash) });
     } catch (error) {
-      console.error('Error regenerando identificador:', error);
+      console.error('Error regenerating identifier:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // Archivado (preferido): alternativa no destructiva al borrado. Desactiva y oculta el cargador
-  // de la vista por defecto sin perder ningún historial.
+  // Archive (preferred): non-destructive alternative to deletion. Deactivates and hides the charger
+  // from the default view without losing any history.
   router.post('/api/admin/chargers/:id/archive', requireAdminToken, async (req: Request, res: Response) => {
     try {
       const [result]: any = await pool.query(
@@ -427,23 +558,23 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
         [req.params.id]
       );
       if (result.affectedRows === 0) {
-        res.status(404).json({ error: 'Cargador no encontrado o ya archivado' });
+        res.status(404).json({ error: 'Charger not found or already archived.' });
         return;
       }
       res.json({ status: 'success' });
     } catch (error) {
-      console.error('Error archivando cargador:', error);
+      console.error('Error archiving charger:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // Borrado real: SOLO permitido si el cargador nunca tuvo encuestas asociadas (sin referencias
-  // históricas). En cualquier otro caso, se pide usar "archivar" en su lugar.
+  // Real deletion: ONLY allowed if the charger never had any survey sessions (no historical
+  // references). Otherwise, the caller is asked to use "Archive" instead.
   router.delete('/api/admin/chargers/:id', requireAdminToken, async (req: Request, res: Response) => {
     try {
       const [rows]: any = await pool.query('SELECT public_hash FROM chargers WHERE id = ?', [req.params.id]);
       if (rows.length === 0) {
-        res.status(404).json({ error: 'Cargador no encontrado' });
+        res.status(404).json({ error: 'Charger not found.' });
         return;
       }
       const [refRows]: any = await pool.query('SELECT COUNT(*) AS cnt FROM trial_sessions WHERE charge_point_id = ?', [
@@ -451,27 +582,27 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
       ]);
       if (refRows[0].cnt > 0) {
         res.status(409).json({
-          error: 'Este cargador tiene encuestas/sesiones históricas asociadas. Usa "Archivar" en lugar de eliminar.',
+          error: 'This charger has historical survey/session references. Use "Archive" instead of deleting it.',
         });
         return;
       }
       await pool.query('DELETE FROM chargers WHERE id = ?', [req.params.id]);
       res.json({ status: 'success' });
     } catch (error) {
-      console.error('Error eliminando cargador:', error);
+      console.error('Error deleting charger:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // --- Vista previa / descarga del QR (admin, requiere token) ---
+  // --- QR preview / download (admin, requires token) ---
   router.get('/api/admin/chargers/:id/qr.png', requireAdminToken, async (req: Request, res: Response) => {
     try {
       const [rows]: any = await pool.query('SELECT public_hash FROM chargers WHERE id = ?', [req.params.id]);
       if (rows.length === 0) {
-        res.status(404).json({ error: 'Cargador no encontrado' });
+        res.status(404).json({ error: 'Charger not found.' });
         return;
       }
-      const buffer = await QRCode.toBuffer(publicUrlFor(rows[0].public_hash), {
+      const buffer = await QRCode.toBuffer(await publicUrlFor(pool, rows[0].public_hash), {
         type: 'png',
         width: 512,
         margin: 2,
@@ -481,7 +612,7 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
       res.setHeader('Cache-Control', 'no-store');
       res.send(buffer);
     } catch (error) {
-      console.error('Error generando QR (png):', error);
+      console.error('Error generating QR (png):', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -490,10 +621,10 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
     try {
       const [rows]: any = await pool.query('SELECT public_hash FROM chargers WHERE id = ?', [req.params.id]);
       if (rows.length === 0) {
-        res.status(404).json({ error: 'Cargador no encontrado' });
+        res.status(404).json({ error: 'Charger not found.' });
         return;
       }
-      const svg = await QRCode.toString(publicUrlFor(rows[0].public_hash), {
+      const svg = await QRCode.toString(await publicUrlFor(pool, rows[0].public_hash), {
         type: 'svg',
         width: 512,
         margin: 2,
@@ -503,7 +634,7 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
       res.setHeader('Cache-Control', 'no-store');
       res.send(svg);
     } catch (error) {
-      console.error('Error generando QR (svg):', error);
+      console.error('Error generating QR (svg):', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });

@@ -21,8 +21,8 @@ const MODE_LABELS: Record<string, string> = {
   ewh_production: '🔵 EWH PRODUCTION',
 };
 
-// Mensaje de estado real según modo/configuración. NUNCA afirma que el SMTP de producción está
-// operativo salvo que se haya verificado explícitamente en esta misma sesión (botón Verify).
+// Real status message based on mode/configuration. NEVER claims that production SMTP is
+// operational unless it has been explicitly verified in this very session (Verify button).
 function getStatusMessage(email: EmailStatus, configured: boolean, verified: boolean | null) {
   if (email.dryRun) {
     return { tone: 'yellow' as const, text: 'Dry-run active — all emails are simulated, none are sent (EMAIL_DRY_RUN=true).' };

@@ -3,16 +3,16 @@ import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { API_URL } from '../lib/api';
 
-// Charger Management (petición Eduardo/Jorit 26/11/2026): resuelve /bluebird/:chargerHash contra
-// el backend (ruta pública, sin login) y reutiliza EXACTAMENTE el mismo mecanismo de arranque de
-// sesión que /qr/charger-N (QRHandler.tsx) — mismas claves de sessionStorage, mismo punto de
-// entrada ('/') — para no duplicar ni modificar el resto del flujo de encuesta/pago existente.
+// Charger Management (Eduardo/Jorit request 2026-11-26): resolves /bluebird/:chargerHash against
+// the backend (public route, no login) and reuses EXACTLY the same session bootstrap mechanism
+// as /qr/charger-N (QRHandler.tsx) — same sessionStorage keys, same entry point
+// ('/') — so as not to duplicate or modify the rest of the existing survey/payment flow.
 //
-// IMPORTANTE (hallazgo 26/11/2026): el hash del QR (`chargerHash`) es SOLO un identificador
-// público de resolución — viaja a `chargePointId`/`trial_sessions.charge_point_id` como una
-// etiqueta de origen de sesión (auditoría/histórico), pero la correlación OCPP real
-// (ocpp-consumer/src/correlation.js) NUNCA lo lee: usa exclusivamente `chargerNumber`
-// (= connector_number). No confundir este hash con ningún identificador técnico OCPP.
+// IMPORTANT (2026-11-26 finding): the QR hash (`chargerHash`) is ONLY a public resolution
+// identifier — it travels as `chargePointId`/`trial_sessions.charge_point_id` as a
+// session-origin label (audit/history), but the real OCPP correlation
+// (ocpp-consumer/src/correlation.js) NEVER reads it: it exclusively uses `chargerNumber`
+// (= connector_number). Do not confuse this hash with any technical OCPP identifier.
 interface ConnectorOption {
   connectorNumber: number;
   label: string | null;
@@ -28,7 +28,7 @@ export default function BluebirdChargerPage() {
   const { chargerHash } = useParams();
   const navigate = useNavigate();
   const [info, setInfo] = useState<ChargerPublicInfo | null>(null);
-  const [error, setError] = useState<'not_found' | 'inactive' | 'network' | ''>('');
+  const [error, setError] = useState<'not_found' | 'inactive' | 'no_connectors' | 'network' | ''>('');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -38,15 +38,17 @@ export default function BluebirdChargerPage() {
         const res = await axios.get(`${API_URL}/chargers/public/${chargerHash}`);
         if (cancelled) return;
         setInfo(res.data);
-        // Si solo hay un conector activo, continuar automáticamente (mismo comportamiento que
-        // escanear un QR de charger-N de siempre: sin pasos extra para el conductor).
+        // If there's only one active connector, continue automatically (same behaviour as
+        // scanning a classic charger-N QR code: no extra steps for the driver).
         if (res.data.connectors.length === 1) {
           startSession(res.data.connectors[0].connectorNumber);
         }
       } catch (err: any) {
         if (cancelled) return;
         const reason = err?.response?.data?.error;
-        setError(reason === 'inactive' ? 'inactive' : reason === 'not_found' ? 'not_found' : 'network');
+        setError(
+          reason === 'inactive' ? 'inactive' : reason === 'no_connectors' ? 'no_connectors' : reason === 'not_found' ? 'not_found' : 'network'
+        );
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -59,8 +61,8 @@ export default function BluebirdChargerPage() {
   }, [chargerHash]);
 
   function startSession(connectorNumber: number) {
-    // Mismas claves que QRHandler.tsx: el resto del flujo (GeneralInformationPage, PaymentPage,
-    // etc.) las lee tal cual, sin saber ni necesitar saber que vino de un hash en vez de charger-N.
+    // Same keys as QRHandler.tsx: the rest of the flow (GeneralInformationPage, PaymentPage, etc.)
+    // reads them as-is, with no need to know this came from a hash instead of charger-N.
     sessionStorage.setItem('chargePointId', String(chargerHash));
     sessionStorage.setItem('chargerNumber', String(connectorNumber));
     sessionStorage.setItem('qrScannedAt', new Date().toISOString());
@@ -72,8 +74,8 @@ export default function BluebirdChargerPage() {
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <div className="text-center">
           <div className="inline-block animate-spin rounded-full h-16 w-16 border-4 border-gray-200 border-t-primary mb-4"></div>
-          <h2 className="text-xl font-semibold text-gray-900 mb-2">Iniciando sesión...</h2>
-          <p className="text-gray-600">Cargando experimento EV Charging Trial</p>
+          <h2 className="text-xl font-semibold text-gray-900 mb-2">Starting session...</h2>
+          <p className="text-gray-600">Loading EV Charging Trial experiment</p>
         </div>
       </div>
     );
@@ -82,35 +84,37 @@ export default function BluebirdChargerPage() {
   if (error) {
     const message =
       error === 'inactive'
-        ? 'Este cargador está desactivado temporalmente. Por favor, consulta en recepción o inténtalo más tarde.'
+        ? 'This charger is temporarily deactivated. Please check at reception or try again later.'
+        : error === 'no_connectors'
+        ? 'This charger is registered but not yet connected to the charging network. Please try again later or ask at reception.'
         : error === 'not_found'
-        ? 'No se ha encontrado ningún cargador con este código QR.'
-        : 'No se pudo contactar con el servidor. Comprueba tu conexión e inténtalo de nuevo.';
+        ? 'No charger was found for this QR code.'
+        : 'Could not reach the server. Check your connection and try again.';
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
         <div className="text-center max-w-md">
           <div className="text-6xl mb-4">❌</div>
-          <h1 className="text-2xl font-bold text-gray-900 mb-2">No disponible</h1>
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">Not available</h1>
           <p className="text-gray-600 mb-6">{message}</p>
           <button
             onClick={() => window.location.reload()}
             className="px-6 py-3 bg-primary text-white rounded-lg font-semibold hover:bg-primary-hover transition"
           >
-            Reintentar
+            Retry
           </button>
         </div>
       </div>
     );
   }
 
-  // Varios conectores activos en el mismo cargador: el conductor elige el correcto (p. ej. un
-  // poste con dos tomas) antes de continuar con la encuesta/pago.
+  // Several active connectors on the same charger: the driver picks the right one (e.g. a post
+  // with two sockets) before continuing to the survey/payment.
   if (info && info.connectors.length > 1) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
         <div className="text-center max-w-md w-full">
           <h1 className="text-2xl font-bold text-gray-900 mb-1">{info.hotelName}</h1>
-          <p className="text-gray-600 mb-6">{info.chargerName} — selecciona tu conector</p>
+          <p className="text-gray-600 mb-6">{info.chargerName} — select your connector</p>
           <div className="flex flex-col gap-3">
             {info.connectors.map((c) => (
               <button
@@ -118,7 +122,7 @@ export default function BluebirdChargerPage() {
                 onClick={() => startSession(c.connectorNumber)}
                 className="px-6 py-4 bg-white border border-gray-300 rounded-lg font-semibold text-gray-800 hover:border-primary hover:bg-gray-50 transition"
               >
-                {c.label || `Conector ${c.connectorNumber}`}
+                {c.label || `Connector ${c.connectorNumber}`}
               </button>
             ))}
           </div>
@@ -131,7 +135,7 @@ export default function BluebirdChargerPage() {
     <div className="min-h-screen flex items-center justify-center bg-gray-50">
       <div className="text-center">
         <div className="inline-block animate-spin rounded-full h-16 w-16 border-4 border-gray-200 border-t-primary mb-4"></div>
-        <h2 className="text-xl font-semibold text-gray-900 mb-2">Iniciando sesión...</h2>
+        <h2 className="text-xl font-semibold text-gray-900 mb-2">Starting session...</h2>
       </div>
     </div>
   );

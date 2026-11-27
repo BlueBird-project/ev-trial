@@ -53,7 +53,7 @@ export default function PaymentPage() {
       await registerEmailNotificationIfRequested();
     } catch {
       setLoading(false);
-      return; // email inválido: se detiene aquí para que el conductor pueda corregirlo
+      return; // invalid email: stop here so the driver can correct it
     }
 
     try {
@@ -68,7 +68,7 @@ export default function PaymentPage() {
       // Clear session data so a new QR scan starts a fresh session
       sessionStorage.clear();
 
-      // Navegar a la página de éxito después de un pequeño delay
+      // Navigate to the success page after a short delay
       setTimeout(() => {
         navigate(`/charging-success/${sessionId}`);
       }, 1500);

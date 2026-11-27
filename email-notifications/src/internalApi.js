@@ -1,6 +1,6 @@
-// Servidor HTTP interno de email-notifications (solo red Docker `ev-network`, nunca publicado al
-// host). Expone: registro de contactos (único endpoint de escritura sensible, protegido con un
-// token compartido entre backend y este servicio) y estado/recientes de solo lectura sin PII.
+// Internal HTTP server for email-notifications (Docker network `ev-network` only, never published
+// to the host). Exposes: contact registration (the only sensitive write endpoint, protected with a
+// token shared between the backend and this service) and read-only status/recent data with no PII.
 const http = require('http');
 const fs = require('fs');
 const config = require('./config');
@@ -17,8 +17,8 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_EMAIL_LENGTH = 254;
 const MAX_SESSION_ID_LENGTH = 255;
 
-// Límite global de registros de contacto por minuto (defensa en profundidad: el backend ya limita
-// por IP antes de llegar aquí, pero esta API interna no debe confiar ciegamente en el llamante).
+// Global limit on contact registrations per minute (defense in depth: the backend already limits
+// by IP before reaching here, but this internal API must not blindly trust the caller).
 const registrationTimestamps = [];
 function withinRegistrationRateLimit() {
   const now = Date.now();
@@ -36,14 +36,14 @@ function readJsonBody(req) {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 10_000) req.destroy(); // límite defensivo: estos cuerpos son siempre pequeños
+      if (raw.length > 10_000) req.destroy(); // defensive limit: these bodies are always small
     });
     req.on('end', () => {
       if (!raw) return resolve({});
       try {
         resolve(JSON.parse(raw));
       } catch (err) {
-        reject(new Error('JSON inválido en el cuerpo de la petición'));
+        reject(new Error('Invalid JSON in request body'));
       }
     });
     req.on('error', reject);
@@ -68,7 +68,7 @@ function createInternalApi() {
           realSmtpTestEnabled: config.realSmtpTestEnabled,
           emailRecipientAllowlistSize: config.emailRecipientAllowlist.length,
           smtpHost: config.smtp.host || null,
-          // Datos no secretos de la configuración SMTP (nunca user/pass) para el panel SMTP Settings.
+          // Non-secret SMTP configuration data (never user/pass) for the SMTP Settings panel.
           smtpPort: config.smtp.port,
           smtpSecure: config.smtp.secure,
           smtpRequireTls: config.smtp.requireTls,
@@ -88,12 +88,12 @@ function createInternalApi() {
 
       if (req.method === 'POST' && req.url === '/internal/reconcile') {
         if (!config.internalServiceToken || req.headers['x-internal-token'] !== config.internalServiceToken) {
-          sendJson(res, 401, { error: 'No autorizado' });
+          sendJson(res, 401, { error: 'Unauthorized' });
           return;
         }
         const body = await readJsonBody(req);
         if (!body.transactionId) {
-          sendJson(res, 400, { error: 'transactionId es obligatorio' });
+          sendJson(res, 400, { error: 'transactionId is required' });
           return;
         }
         const result = await reconcileTransaction(body.transactionId);
@@ -103,7 +103,7 @@ function createInternalApi() {
 
       if (req.method === 'POST' && req.url === '/internal/smtp/verify') {
         if (!config.internalServiceToken || req.headers['x-internal-token'] !== config.internalServiceToken) {
-          sendJson(res, 401, { error: 'No autorizado' });
+          sendJson(res, 401, { error: 'Unauthorized' });
           return;
         }
         const result = await verifyConnection();
@@ -111,11 +111,11 @@ function createInternalApi() {
         return;
       }
 
-      // Vista previa de plantilla (FASE 1): renderiza variables sin enviar ningún correo. Acepta
-      // HTML/asunto todavía sin guardar, para poder previsualizar mientras se edita.
+      // Template preview (Phase 1): renders variables without sending any email. Accepts
+      // HTML/subject not yet saved, so previews can be shown while editing.
       if (req.method === 'POST' && req.url === '/internal/templates/render') {
         if (!config.internalServiceToken || req.headers['x-internal-token'] !== config.internalServiceToken) {
-          sendJson(res, 401, { error: 'No autorizado' });
+          sendJson(res, 401, { error: 'Unauthorized' });
           return;
         }
         const body = await readJsonBody(req);
@@ -129,27 +129,27 @@ function createInternalApi() {
         return;
       }
 
-      // Envío manual de prueba (FASE 3): sin encuesta, sin pago, sin evento OCPP. Reutiliza
-      // EXACTAMENTE el mismo mailer.sendMail (mismas salvaguardas: dry-run, modo, rate limit,
-      // allowlist opcional). El destinatario NUNCA se persiste; solo viaja en esta petición.
+      // Manual test send (PHASE 3): no survey, no payment, no OCPP event. Reuses
+      // EXACTLY the same mailer.sendMail (same safeguards: dry-run, mode, rate limit,
+      // optional allowlist). The recipient is NEVER persisted; it only travels within this request.
       if (req.method === 'POST' && req.url === '/internal/send-test') {
         if (!config.internalServiceToken || req.headers['x-internal-token'] !== config.internalServiceToken) {
-          sendJson(res, 401, { error: 'No autorizado' });
+          sendJson(res, 401, { error: 'Unauthorized' });
           return;
         }
         if (!withinRegistrationRateLimit()) {
-          sendJson(res, 429, { error: 'Demasiados envíos de prueba en poco tiempo; inténtalo de nuevo en un minuto' });
+          sendJson(res, 429, { error: 'Too many test sends in a short time; try again in a minute' });
           return;
         }
         const body = await readJsonBody(req);
         const { templateId, to, variables } = body;
         if (!templateId || !to || typeof to !== 'string' || to.length > MAX_EMAIL_LENGTH || !EMAIL_REGEX.test(to)) {
-          sendJson(res, 400, { error: 'templateId y un destinatario (to) válido son obligatorios' });
+          sendJson(res, 400, { error: 'templateId and a valid recipient (to) are required' });
           return;
         }
         const template = await templateStore.getTemplateById(templateId);
         if (!template) {
-          sendJson(res, 404, { error: 'Plantilla no encontrada' });
+          sendJson(res, 404, { error: 'Template not found' });
           return;
         }
         const rendered = renderTemplate({
@@ -171,15 +171,15 @@ function createInternalApi() {
 
       if (req.method === 'POST' && req.url === '/internal/contacts') {
         if (!config.internalServiceToken) {
-          sendJson(res, 503, { error: 'email-notifications deshabilitado: falta configurar INTERNAL_SERVICE_TOKEN' });
+          sendJson(res, 503, { error: 'email-notifications disabled: INTERNAL_SERVICE_TOKEN is not configured' });
           return;
         }
         if (req.headers['x-internal-token'] !== config.internalServiceToken) {
-          sendJson(res, 401, { error: 'No autorizado' });
+          sendJson(res, 401, { error: 'Unauthorized' });
           return;
         }
         if (!withinRegistrationRateLimit()) {
-          sendJson(res, 429, { error: 'Demasiados registros de contacto en poco tiempo; inténtalo de nuevo en un minuto' });
+          sendJson(res, 429, { error: 'Too many contact registrations in a short time; try again in a minute' });
           return;
         }
 
@@ -187,22 +187,22 @@ function createInternalApi() {
         const { trialSessionId, email, consent } = body;
 
         if (!trialSessionId || typeof trialSessionId !== 'string' || trialSessionId.length > MAX_SESSION_ID_LENGTH) {
-          sendJson(res, 400, { error: 'trialSessionId inválido' });
+          sendJson(res, 400, { error: 'Invalid trialSessionId' });
           return;
         }
         if (!email || typeof email !== 'string' || email.length > MAX_EMAIL_LENGTH || !EMAIL_REGEX.test(email)) {
-          sendJson(res, 400, { error: 'email inválido' });
+          sendJson(res, 400, { error: 'Invalid email' });
           return;
         }
         if (consent !== true) {
-          sendJson(res, 400, { error: 'consent debe ser true (consentimiento explícito obligatorio)' });
+          sendJson(res, 400, { error: 'consent must be true (explicit consent is required)' });
           return;
         }
 
         const registered = contactStore.registerContact(trialSessionId, email, consent);
-        // Cubre la condición de carrera: el evento 'started' pudo haber llegado ANTES de este registro.
+        // Covers the race condition: the 'started' event may have arrived BEFORE this registration.
         tryCatchUpAfterRegistration(trialSessionId).catch((err) => {
-          logger.error('Fallo en catch-up tras registrar contacto', { error: err.message });
+          logger.error('Catch-up failed after registering contact', { error: err.message });
         });
 
         sendJson(res, 200, { registered });
@@ -211,13 +211,13 @@ function createInternalApi() {
 
       sendJson(res, 404, { error: 'not_found' });
     } catch (err) {
-      logger.error('Error en internalApi', { error: err.message, url: req.url });
+      logger.error('Error in internalApi', { error: err.message, url: req.url });
       sendJson(res, 400, { error: err.message });
     }
   });
 
   server.listen(config.internalPort, '0.0.0.0', () => {
-    logger.info('Servidor interno de email-notifications escuchando', { port: config.internalPort });
+    logger.info('email-notifications internal server listening', { port: config.internalPort });
   });
 
   return server;

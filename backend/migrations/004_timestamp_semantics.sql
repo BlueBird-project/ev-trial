@@ -1,13 +1,13 @@
--- Migración 004: corrige la semántica de timestamps (hallazgo de la auditoría final).
+-- Migration 004: fixes timestamp semantics (finding from the final audit).
 --
--- Problema detectado: la columna `survey_started_at` se estaba usando para almacenar el momento
--- del ESCANEO del QR, pero el contrato de Jorit exige que `ts` en `user_events` sea el momento
--- REAL en que el conductor ENVIÓ la encuesta (posterior al escaneo, y aportado por el servidor,
--- no por el cliente). Esta migración separa ambos conceptos sin perder ningún dato existente:
---   - `qr_scanned_at`   = momento del escaneo del QR (ya se guardaba con otro nombre).
---   - `survey_submitted_at` = momento real de envío de la encuesta (NUEVO, fijado por el servidor).
+-- Problem detected: the `survey_started_at` column was being used to store the moment of the
+-- QR SCAN, but Jorit's contract requires that `ts` in `user_events` be the REAL moment the
+-- driver SUBMITTED the survey (later than the scan, and provided by the server,
+-- not by the client). This migration separates both concepts without losing any existing data:
+--   - `qr_scanned_at`   = moment of the QR scan (already stored under a different name).
+--   - `survey_submitted_at` = real moment the survey was submitted (NEW, set by the server).
 --
--- Idempotente y no destructiva: usa RENAME solo si aplica, o crea la columna si no existe.
+-- Idempotent and non-destructive: uses RENAME only if applicable, or creates the column if missing.
 
 USE ev_trial_demo;
 
@@ -43,4 +43,4 @@ DELIMITER ;
 CALL _fix_timestamp_columns();
 DROP PROCEDURE IF EXISTS _fix_timestamp_columns;
 
-SELECT 'Migración 004_timestamp_semantics aplicada correctamente' AS message;
+SELECT 'Migration 004_timestamp_semantics applied successfully' AS message;

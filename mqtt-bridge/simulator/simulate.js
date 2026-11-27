@@ -1,6 +1,6 @@
-// Simulador de eventos del OCPP Manager (EWH) para pruebas LOCALES de mqtt-bridge.
-// Respeta el contrato oficial: { v, id, ts, event, transaction_id, reason?, issue?, info? }
-// No debe usarse nunca contra el sandbox real.
+// Simulator for OCPP Manager (EWH) events, for LOCAL testing of mqtt-bridge.
+// Respects the official contract: { v, id, ts, event, transaction_id, reason?, issue?, info? }
+// Must never be used against the real sandbox.
 const mqtt = require('mqtt');
 
 const BROKER_URL = process.argv[3] || process.env.SIMULATOR_BROKER_URL || 'mqtt://127.0.0.1:1883';
@@ -37,7 +37,7 @@ function buildEvent(connector, event, transactionId, extra) {
 }
 
 function log(message, meta) {
-  console.log(`[SIMULADOR] ${message}`, meta ? JSON.stringify(meta) : '');
+  console.log(`[SIMULATOR] ${message}`, meta ? JSON.stringify(meta) : '');
 }
 
 function publish(client, connector, payload, label) {
@@ -45,7 +45,7 @@ function publish(client, connector, payload, label) {
     const topic = sessionTopic(connector);
     client.publish(topic, JSON.stringify(payload), { qos: 1 }, (err) => {
       if (err) return reject(err);
-      log(`Publicado [${label}] en ${topic}`, payload);
+      log(`Published [${label}] on ${topic}`, payload);
       resolve();
     });
   });
@@ -56,7 +56,7 @@ function publishRaw(client, connector, rawString, label) {
     const topic = sessionTopic(connector);
     client.publish(topic, rawString, { qos: 1 }, (err) => {
       if (err) return reject(err);
-      log(`Publicado [${label}] (raw) en ${topic}`, { raw: rawString });
+      log(`Published [${label}] (raw) on ${topic}`, { raw: rawString });
       resolve();
     });
   });
@@ -75,7 +75,7 @@ async function scenarioNormal(client) {
       await publish(
         client,
         connector,
-        buildEvent(connector, 'issue', txId, { issue: 'connector_fault', info: 'Fallo simulado para pruebas' }),
+        buildEvent(connector, 'issue', txId, { issue: 'connector_fault', info: 'Simulated fault for testing' }),
         `issue c${connector}`
       );
       await delay(200);
@@ -95,28 +95,28 @@ async function scenarioDuplicate(client) {
   const event = buildEvent(1, 'started', txId);
   await publish(client, 1, event, 'started c1 (original)');
   await delay(200);
-  await publish(client, 1, event, 'started c1 (DUPLICADO intencional)');
+  await publish(client, 1, event, 'started c1 (intentional DUPLICATE)');
 }
 
 async function scenarioMalformed(client) {
-  await publishRaw(client, 1, '{ esto no es JSON válido ', 'JSON malformado intencional');
+  await publishRaw(client, 1, '{ this is not valid JSON ', 'intentionally malformed JSON');
 }
 
 async function scenarioUnexpected(client) {
-  // Evento con tipo desconocido no contemplado en el contrato.
+  // Event with an unknown type not covered by the contract.
   await publish(
     client,
     3,
     { v: 1, id: sessionId(3), ts: nowIso(), event: 'unknown_event', transaction_id: nextTransactionId() },
-    'event desconocido intencional'
+    'intentional unknown event'
   );
   await delay(200);
-  // Evento sin transaction_id (campo obligatorio ausente).
+  // Event without transaction_id (required field missing).
   await publishRaw(
     client,
     4,
     JSON.stringify({ v: 1, id: sessionId(4), ts: nowIso(), event: 'started' }),
-    'campo transaction_id ausente intencional'
+    'intentional missing transaction_id field'
   );
 }
 
@@ -130,27 +130,27 @@ const SCENARIOS = {
 async function main() {
   const runner = SCENARIOS[SCENARIO];
   if (!runner) {
-    console.error(`Escenario desconocido: ${SCENARIO}. Opciones: ${Object.keys(SCENARIOS).join(', ')}`);
+    console.error(`Unknown scenario: ${SCENARIO}. Options: ${Object.keys(SCENARIOS).join(', ')}`);
     process.exit(1);
   }
 
-  log(`Conectando al broker LOCAL de pruebas: ${BROKER_URL}`);
+  log(`Connecting to the LOCAL test broker: ${BROKER_URL}`);
   const client = mqtt.connect(BROKER_URL, { protocolVersion: 4 });
 
   client.on('connect', async () => {
-    log(`Conectado. Ejecutando escenario: ${SCENARIO}`);
+    log(`Connected. Running scenario: ${SCENARIO}`);
     try {
       await runner(client);
     } catch (err) {
-      console.error('[SIMULADOR] Error publicando eventos simulados:', err.message);
+      console.error('[SIMULATOR] Error publishing simulated events:', err.message);
     } finally {
       client.end();
-      log('Simulación finalizada.');
+      log('Simulation finished.');
     }
   });
 
   client.on('error', (err) => {
-    console.error('[SIMULADOR] Error de conexión:', err.message);
+    console.error('[SIMULATOR] Connection error:', err.message);
     process.exit(1);
   });
 }

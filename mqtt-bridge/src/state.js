@@ -1,8 +1,8 @@
-// Estado compartido de la conexión MQTT, actualizado por mqttClient.js y expuesto solo-lectura
-// por statusServer.js. No contiene secretos (nunca se guarda la contraseña aquí).
+// Shared MQTT connection state, updated by mqttClient.js and exposed read-only
+// by statusServer.js. Contains no secrets (the password is never stored here).
 const config = require('./config');
 
-// mode: 'sandbox' si apunta al host real de EWH, 'local' en cualquier otro caso (mosquitto-local, etc.)
+// mode: 'sandbox' if pointing to the real EWH host, 'local' in any other case (mosquitto-local, etc.)
 const SANDBOX_HOST = 'sndbx.ewhindelang.de';
 
 const state = {

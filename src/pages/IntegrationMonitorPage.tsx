@@ -208,7 +208,7 @@ export default function IntegrationMonitorPage() {
   const [demoIssueCode, setDemoIssueCode] = useState('TEST_CONNECTOR_FAULT');
   const [cleanupStep, setCleanupStep] = useState<0 | 1 | 2>(0);
 
-  // Panel de reconciliación (Prioridad 1): resuelve 'skipped_no_link' sin inventar asociaciones.
+  // Reconciliation panel (Priority 1): resolves 'skipped_no_link' without inventing associations.
   const [resolveTarget, setResolveTarget] = useState<string | null>(null);
   const [resolveCandidates, setResolveCandidates] = useState<CorrelationCandidate[]>([]);
   const [resolvePick, setResolvePick] = useState('');
@@ -249,8 +249,8 @@ export default function IntegrationMonitorPage() {
     };
   }
 
-  // Auto-conexión al abrir la página: solicita la sesión local (sin pedir ningún token al usuario)
-  // y, si se concede, abre el canal en vivo. Si se deniega, muestra el motivo tal cual lo da el backend.
+  // Auto-connect when opening the page: requests the local session (without asking the user for any token)
+  // and, if granted, opens the live channel. If denied, shows the reason exactly as given by the backend.
   useEffect(() => {
     let cancelled = false;
 
@@ -288,8 +288,8 @@ export default function IntegrationMonitorPage() {
     }
   }
 
-  // Abre el panel de reconciliación para una transacción con estado 'skipped_no_link'. Nunca
-  // inventa una asociación: solo lee la correlación conservadora ya calculada por ocpp-consumer.
+  // Opens the reconciliation panel for a transaction with 'skipped_no_link' status. Never
+  // invents an association: only reads the conservative correlation already computed by ocpp-consumer.
   async function openResolvePanel(transactionId: string) {
     setResolveTarget(transactionId);
     setResolveMessage('');

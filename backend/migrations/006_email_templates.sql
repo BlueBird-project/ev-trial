@@ -1,8 +1,8 @@
--- Migración 006: plantillas de email editables + asociaciones evento->plantilla (FASE 1-2, petición Eduardo 25/11/2026).
--- IMPORTANTE (decisión de Eduardo): esta migración NUNCA activa asociaciones reales. Las plantillas
--- de ejemplo se insertan como contenido inerte (no envían nada por sí solas); la tabla
--- email_event_mappings se crea SIEMPRE VACÍA. Activar un mapeo requiere una acción explícita desde
--- la interfaz (Event Mappings) o el botón "Seed demo mapping" (solo disponible en LOCAL DEMO).
+-- Migration 006: editable email templates + event->template mappings (PHASE 1-2, Eduardo's request 2026-11-25).
+-- IMPORTANT (Eduardo's decision): this migration NEVER activates real mappings. The sample
+-- templates are inserted as inert content (they do not send anything on their own); the
+-- email_event_mappings table is ALWAYS created EMPTY. Activating a mapping requires an explicit
+-- action from the UI (Event Mappings) or the "Seed demo mapping" button (only available in LOCAL DEMO).
 USE ev_trial_demo;
 
 CREATE TABLE IF NOT EXISTS email_templates (
@@ -16,15 +16,15 @@ CREATE TABLE IF NOT EXISTS email_templates (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
--- event_type + issue_code identifican de forma única qué notificación dispara un evento OCPP real.
--- issue_code es NULL para 'started'/'stopped' (un único mapeo posible para cada uno).
+-- event_type + issue_code uniquely identify which notification a real OCPP event triggers.
+-- issue_code is NULL for 'started'/'stopped' (only one possible mapping for each).
 CREATE TABLE IF NOT EXISTS email_event_mappings (
   id INT AUTO_INCREMENT PRIMARY KEY,
   event_type ENUM('started', 'stopped', 'issue') NOT NULL,
   issue_code VARCHAR(100) NULL,
   template_id VARCHAR(36) NOT NULL,
   is_active BOOLEAN NOT NULL DEFAULT FALSE,
-  -- Separa claramente los mapeos de demostración (solo LOCAL DEMO) de los reales de EWH.
+  -- Clearly separates demo mappings (LOCAL DEMO only) from real EWH mappings.
   is_demo BOOLEAN NOT NULL DEFAULT FALSE,
   created_by VARCHAR(100) NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS email_event_mappings (
   UNIQUE KEY uq_eem_event_code (event_type, issue_code)
 );
 
--- Plantillas de ejemplo (inertes: ningún mapeo las activa todavía). Variables disponibles:
+-- Sample templates (inert: no mapping activates them yet). Available variables:
 -- {{connector_id}}, {{transaction_id}}, {{event_code}}, {{timestamp}}.
 INSERT INTO email_templates (id, name, subject, body_html, body_text, is_demo)
 SELECT * FROM (SELECT
@@ -57,4 +57,4 @@ SELECT * FROM (SELECT
 ) AS seed
 WHERE NOT EXISTS (SELECT 1 FROM email_templates WHERE id = 'f0e1d2c3-0002-4000-8000-000000000002');
 
-SELECT 'Migración 006_email_templates aplicada correctamente (email_event_mappings vacía por diseño)' AS message;
+SELECT 'Migration 006_email_templates applied successfully (email_event_mappings empty by design)' AS message;

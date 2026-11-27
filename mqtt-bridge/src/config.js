@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 require('dotenv').config();
 
-// Lee la contraseña desde un archivo de secreto (preferido) o desde variable de entorno local (solo dev).
+// Reads the password from a secret file (preferred) or a local environment variable (dev only).
 function readSecret(envValue, fileEnvValue) {
   if (fileEnvValue) {
     const resolved = path.resolve(fileEnvValue);
@@ -19,7 +19,7 @@ function readSecret(envValue, fileEnvValue) {
 }
 
 const SANDBOX_HOST = 'sndbx.ewhindelang.de';
-// Hosts permitidos para el modo de desarrollo local sin TLS (broker Mosquitto propio).
+// Hosts allowed for local development mode without TLS (our own Mosquitto broker).
 const ALLOWED_INSECURE_HOSTS = ['mosquitto-local', 'localhost', '127.0.0.1'];
 
 const config = {
@@ -37,25 +37,25 @@ const config = {
   initialReconnectMs: Number(process.env.MQTT_INITIAL_RECONNECT_MS || 1000),
   maxReconnectMs: Number(process.env.MQTT_MAX_RECONNECT_MS || 30000),
   allowInsecureLocal: process.env.MQTT_ALLOW_INSECURE_LOCAL === 'true',
-  // RabbitMQ interno (infraestructura propia, NO es el broker de EWH): reenvío de eventos validados.
+  // Internal RabbitMQ (our own infrastructure, NOT the EWH broker): forwarding of validated events.
   rabbitMqUrl: process.env.RABBITMQ_URL || 'amqp://guest:guest@rabbitmq:5672',
   ocppEventsQueue: process.env.OCPP_EVENTS_QUEUE || 'ocpp_manager_events',
-  // Fanout: el mismo evento debe llegar a ocpp-consumer (persistencia) Y a email-notifications
-  // (notificaciones), sin que ambos compitan por los mensajes de una única cola.
+  // Fanout: the same event must reach both ocpp-consumer (persistence) AND email-notifications
+  // (notifications), without the two competing for messages from a single queue.
   ocppEventsExchange: process.env.OCPP_EVENTS_EXCHANGE || 'ocpp_manager_events_fanout',
   ocppNotificationsQueue: process.env.OCPP_NOTIFICATIONS_QUEUE || 'ocpp_manager_events_notifications',
 };
 
-// Salvaguarda: jamás permitir una conexión sin TLS contra el host real del sandbox,
-// y exigir el flag explícito MQTT_ALLOW_INSECURE_LOCAL=true para cualquier conexión sin TLS.
+// Safeguard: never allow a connection without TLS against the real sandbox host,
+// and require the explicit MQTT_ALLOW_INSECURE_LOCAL=true flag for any non-TLS connection.
 if (config.protocol !== 'mqtts') {
   if (config.host === SANDBOX_HOST) {
-    throw new Error(`Configuración insegura rechazada: protocolo '${config.protocol}' no permitido contra ${SANDBOX_HOST}`);
+    throw new Error(`Insecure configuration rejected: protocol '${config.protocol}' is not allowed against ${SANDBOX_HOST}`);
   }
   if (!config.allowInsecureLocal || !ALLOWED_INSECURE_HOSTS.includes(config.host)) {
     throw new Error(
-      `Configuración insegura rechazada: protocolo '${config.protocol}' solo permitido para desarrollo local ` +
-      `(hosts permitidos: ${ALLOWED_INSECURE_HOSTS.join(', ')}) con MQTT_ALLOW_INSECURE_LOCAL=true`
+      `Insecure configuration rejected: protocol '${config.protocol}' is only allowed for local development ` +
+      `(allowed hosts: ${ALLOWED_INSECURE_HOSTS.join(', ')}) with MQTT_ALLOW_INSECURE_LOCAL=true`
     );
   }
 }

@@ -1,7 +1,7 @@
 require('dotenv').config();
 
 module.exports = {
-  // Por defecto, DRY RUN: nunca se envían correos reales sin configuración explícita.
+  // DRY RUN by default: real emails are never sent without explicit configuration.
   dryRun: process.env.EMAIL_DRY_RUN !== 'false',
   smtp: {
     host: process.env.SMTP_HOST || '',

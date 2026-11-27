@@ -1,11 +1,11 @@
-// DEPRECADO (25/11/2026): la allowlist de códigos de incidencia ha sido sustituida por el sistema
-// de Event Mappings (email_event_mappings en MySQL): un código 'issue' solo genera correo si tiene
-// una asociación ACTIVA con una plantilla. Ningún código vivo importa ya este archivo.
+// DEPRECATED (2026-11-25): the issue code allowlist has been replaced by the Event Mappings
+// system (email_event_mappings in MySQL): an 'issue' code now only generates an email if it has
+// an ACTIVE association with a template. No live code imports this file anymore.
 //
-// Allowlist de códigos de incidencia habilitados para generar notificación al conductor.
-// Por defecto VACÍA: Jorit/Mona todavía deben confirmar los códigos definitivos (ver
-// docs/PENDING_DECISIONS.md). Los códigos de prueba ficticios solo se activan explícitamente en
-// entornos locales (ISSUE_TEST_CODES_ENABLED=true), nunca contra sandbox/producción.
+// Allowlist of issue codes enabled to generate a notification to the driver.
+// EMPTY by default: Jorit/Mona still need to confirm the final codes (see
+// docs/PENDING_DECISIONS.md). Fake test codes are only enabled explicitly in
+// local environments (ISSUE_TEST_CODES_ENABLED=true), never against sandbox/production.
 const config = require('./config');
 
 const TEST_CODES = ['TEST_CONNECTOR_FAULT', 'TEST_OVERHEAT_WARNING'];

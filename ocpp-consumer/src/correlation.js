@@ -1,28 +1,29 @@
-// Fase 3 — correlación CONSERVADORA entre encuestas (trial_sessions) y transacciones OCPP.
+// Phase 3 — CONSERVATIVE correlation between surveys (trial_sessions) and OCPP transactions.
 //
-// Principio rector (explícito, no negociable): el contrato actual de EWH no incluye ningún
-// identificador compartido entre la encuesta y la transacción real del cargador. Por tanto,
-// coincidir por charger_number + estar "a la espera" NO es prueba suficiente de correspondencia.
-// Esta función NUNCA marca una asociación como 'confirmed' automáticamente: como mucho propone
-// ('suggested') un único candidato para revisión humana, o dejar constancia de 'ambiguous'/'unmatched'.
-// La resolución definitiva de cómo correlacionar de forma inequívoca es la decisión pendiente OP-38.
+// Guiding principle (explicit, non-negotiable): the current EWH contract does not include any
+// identifier shared between the survey and the real charger transaction. Therefore,
+// matching by charger_number + being "awaiting" is NOT sufficient proof of correspondence.
+// This function NEVER marks a link as 'confirmed' automatically: at most it proposes
+// ('suggested') a single candidate for human review, or records 'ambiguous'/'unmatched'.
+// The definitive resolution of how to correlate unambiguously is the pending decision OP-38.
 //
-// Nota (26/11/2026, Charger Management): esta consulta busca candidatos ÚNICAMENTE por
-// `charger_number` (= connector_number global), sin conocer de qué cargador físico vino la
-// encuesta. Por eso `backend/src/chargerRoutes.ts` (assertNoActiveConnectorCollision) impide crear
-// o activar dos cargadores distintos con el mismo connector_number: si eso ocurriera, esta función
-// mezclaría sin saberlo encuestas de cargadores distintos. Ver docs/PENDING_DECISIONS.md punto 12.
+// Note (2026-11-26, Charger Management): this query looks for candidates ONLY by
+// `charger_number` (= global connector_number), without knowing which physical charger the
+// survey came from. That's why `backend/src/chargerRoutes.ts` (assertNoActiveConnectorCollision)
+// prevents creating or activating two different chargers with the same connector_number: if that
+// happened, this function would unknowingly mix surveys from different chargers. See
+// docs/PENDING_DECISIONS.md item 12.
 const logger = require('./logger');
 
 async function attemptCorrelation(connection, event) {
-  if (event.eventType !== 'started') return; // solo tiene sentido evaluar candidatos al iniciar la transacción
-  if (event.connectorNumber == null) return; // sin conector identificado no hay nada que correlacionar
+  if (event.eventType !== 'started') return; // only makes sense to evaluate candidates when the transaction starts
+  if (event.connectorNumber == null) return; // without an identified connector there is nothing to correlate
 
   const [existingLink] = await connection.query(
     'SELECT id FROM charging_session_links WHERE transaction_id = ?',
     [String(event.transactionId)]
   );
-  if (existingLink.length > 0) return; // ya evaluada (idempotente): no se reevalúa en reintentos/duplicados
+  if (existingLink.length > 0) return; // already evaluated (idempotent): not re-evaluated on retries/duplicates
 
   const [candidates] = await connection.query(
     `SELECT session_id FROM trial_sessions
@@ -32,7 +33,7 @@ async function attemptCorrelation(connection, event) {
   );
 
   if (candidates.length === 0) {
-    logger.info('Transacción sin encuesta candidata (no se inventa correspondencia)', {
+    logger.info('Transaction with no candidate survey (no correspondence is invented)', {
       transactionId: event.transactionId,
       connectorNumber: event.connectorNumber,
     });
@@ -49,15 +50,15 @@ async function attemptCorrelation(connection, event) {
     await connection.query(`UPDATE trial_sessions SET charge_link_status = 'suggested' WHERE session_id = ?`, [
       trialSessionId,
     ]);
-    logger.info('Candidato único sugerido (pendiente de confirmación manual)', {
+    logger.info('Single candidate suggested (pending manual confirmation)', {
       transactionId: event.transactionId,
       connectorNumber: event.connectorNumber,
     });
     return;
   }
 
-  // Más de un candidato simultáneo para el mismo conector: ambigüedad real. No se adivina cuál es;
-  // se registran TODOS los candidatos para revisión manual, sin trial_session_id definitivo.
+  // More than one simultaneous candidate for the same connector: genuine ambiguity. No guessing which
+  // one it is; ALL candidates are recorded for manual review, with no definitive trial_session_id.
   await connection.query(
     `INSERT INTO charging_session_links (trial_session_id, transaction_id, charger_number, link_status, candidate_count)
      VALUES (NULL, ?, ?, 'ambiguous', ?)`,
@@ -79,7 +80,7 @@ async function attemptCorrelation(connection, event) {
     sessionIds
   );
 
-  logger.warn('Ambigüedad detectada: varios candidatos para el mismo conector (ref. OP-38)', {
+  logger.warn('Ambiguity detected: multiple candidates for the same connector (ref. OP-38)', {
     transactionId: event.transactionId,
     connectorNumber: event.connectorNumber,
     candidateCount: candidates.length,

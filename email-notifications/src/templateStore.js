@@ -1,10 +1,10 @@
-// Lectura (solo lectura) de plantillas y asociaciones evento->plantilla. La escritura/CRUD vive en
-// el backend (Express + MySQL); este servicio solo necesita consultar qué plantilla corresponde a
-// un evento real para poder enviarla, y cargar una plantilla por id para envíos manuales de prueba.
+// Read-only (read-only) access to templates and event->template mappings. Writing/CRUD lives in
+// the backend (Express + MySQL); this service only needs to query which template corresponds to
+// a real event in order to send it, and to load a template by id for manual test sends.
 const pool = require('./db');
 
-// Devuelve la plantilla activa para un evento OCPP, o null si no hay ninguna asociación activa
-// (en cuyo caso el evento se registra pero NO se envía ningún correo; ver consumer.js).
+// Returns the active template for an OCPP event, or null if there is no active mapping
+// (in which case the event is logged but NO email is sent; see consumer.js).
 async function findActiveTemplateForEvent(eventType, issueCode) {
   const [rows] = await pool.query(
     `SELECT t.id, t.subject, t.body_html, t.body_text

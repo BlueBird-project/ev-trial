@@ -1,16 +1,16 @@
-// Único almacén de direcciones de email de todo el módulo: EXCLUSIVAMENTE en memoria del proceso
-// (Map en RAM). Ninguna ruta de código de este servicio escribe una dirección en MySQL, archivos,
-// logs, RabbitMQ ni topics MQTT. Nada de esto sobrevive a un reinicio del proceso (comportamiento
-// esperado y documentado, ver docs/ARCHITECTURE.md).
+// Sole store of email addresses for the whole module: EXCLUSIVELY in process memory
+// (Map in RAM). No code path in this service writes an address to MySQL, files,
+// logs, RabbitMQ, or MQTT topics. None of this survives a process restart (expected
+// and documented behavior, see docs/ARCHITECTURE.md).
 const logger = require('./logger');
 const config = require('./config');
 
 // trialSessionId -> { email, consent, registeredAt }
-// Contactos capturados en la encuesta/pago ANTES de conocer el transaction_id OCPP real.
+// Contacts captured in the survey/payment BEFORE the real OCPP transaction_id is known.
 const pendingContacts = new Map();
 
 // transactionId (string) -> { trialSessionId, email, sentWelcome, issueCodesSent: Set<string>, sentFinished, createdAt, lastActivityAt }
-// Contactos ya asociados de forma NO ambigua a una transacción real.
+// Contacts already associated UNAMBIGUOUSLY with a real transaction.
 const activeSessions = new Map();
 
 function shortHash(value) {
@@ -25,7 +25,7 @@ function shortHash(value) {
 function registerContact(trialSessionId, email, consent) {
   if (!trialSessionId || !email || consent !== true) return false;
   pendingContacts.set(trialSessionId, { email, consent, registeredAt: Date.now() });
-  logger.info('Contacto registrado temporalmente en RAM (pendiente de transacción)', {
+  logger.info('Contact temporarily registered in RAM (pending transaction)', {
     trialSessionIdHash: shortHash(trialSessionId),
   });
   return true;
@@ -46,16 +46,16 @@ function getActiveSession(transactionId) {
   return activeSessions.get(String(transactionId)) || null;
 }
 
-// Promueve un contacto pendiente (keyed por encuesta) a sesión activa (keyed por transaction_id),
-// una vez que la correlación conservadora ya existente identificó una ÚNICA encuesta candidata
-// ('suggested' o 'confirmed', nunca 'ambiguous'/'none'/'unmatched'). Idempotente.
+// Promotes a pending contact (keyed by survey) to an active session (keyed by transaction_id),
+// once the existing conservative correlation has identified a SINGLE candidate survey
+// ('suggested' or 'confirmed', never 'ambiguous'/'none'/'unmatched'). Idempotent.
 function promoteToActive(transactionId, trialSessionId) {
   const txKey = String(transactionId);
   const existing = activeSessions.get(txKey);
   if (existing) return existing;
 
   const pending = popPendingContact(trialSessionId);
-  if (!pending) return null; // sin email registrado para esa encuesta: nada que promover
+  if (!pending) return null; // no email registered for that survey: nothing to promote
 
   const session = {
     trialSessionId,
@@ -67,7 +67,7 @@ function promoteToActive(transactionId, trialSessionId) {
     lastActivityAt: Date.now(),
   };
   activeSessions.set(txKey, session);
-  logger.info('Contacto promovido a sesión activa (correlación no ambigua)', {
+  logger.info('Contact promoted to active session (unambiguous correlation)', {
     transactionIdHash: shortHash(txKey),
   });
   return session;
@@ -89,19 +89,19 @@ function markIssueSent(transactionId, code) {
   }
 }
 
-// Requisito obligatorio: una vez gestionado el envío final, eliminar la dirección de memoria.
+// Mandatory requirement: once the final send has been handled, remove the address from memory.
 function markFinishedAndClear(transactionId) {
   const txKey = String(transactionId);
   const existed = activeSessions.has(txKey);
   activeSessions.delete(txKey);
   if (existed) {
-    logger.info('Sesión finalizada: contacto eliminado de RAM', { transactionIdHash: shortHash(txKey) });
+    logger.info('Session finished: contact removed from RAM', { transactionIdHash: shortHash(txKey) });
   }
   return existed;
 }
 
-// Limpieza de contactos pendientes/sesiones caducadas o abandonadas. Protección ante fugas de
-// memoria si una encuesta nunca llega a tener transacción, o si una sesión nunca recibe 'stopped'.
+// Cleanup of expired or abandoned pending contacts/sessions. Protection against memory
+// leaks if a survey never gets a transaction, or if a session never receives 'stopped'.
 function cleanupExpired() {
   const now = Date.now();
   const pendingTtlMs = config.pendingContactTtlMinutes * 60 * 1000;
@@ -122,7 +122,7 @@ function cleanupExpired() {
     }
   }
   if (removedPending || removedActive) {
-    logger.info('Limpieza de contactos en RAM (caducados/abandonados)', { removedPending, removedActive });
+    logger.info('RAM contact cleanup (expired/abandoned)', { removedPending, removedActive });
   }
   return { removedPending, removedActive };
 }

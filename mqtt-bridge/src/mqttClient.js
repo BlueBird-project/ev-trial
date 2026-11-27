@@ -10,7 +10,7 @@ function markHealthy() {
   try {
     fs.writeFileSync(config.healthFile, String(Date.now()));
   } catch (err) {
-    // No crítico: el healthcheck de Docker simplemente fallará si no puede escribirse.
+    // Not critical: Docker's healthcheck will simply fail if this can't be written.
   }
 }
 
@@ -18,7 +18,7 @@ function markUnhealthy() {
   try {
     if (fs.existsSync(config.healthFile)) fs.unlinkSync(config.healthFile);
   } catch (err) {
-    // No crítico.
+    // Not critical.
   }
 }
 
@@ -27,8 +27,8 @@ function connectorFromTopic(topic) {
   return parts[parts.length - 1];
 }
 
-// Deduplicación en memoria: evita procesar dos veces el mismo evento (id+event+transaction_id+ts).
-// Tamaño acotado para no crecer sin límite en una ejecución prolongada.
+// In-memory deduplication: avoids processing the same event twice (id+event+transaction_id+ts).
+// Size is bounded so it doesn't grow without limit during a long-running execution.
 const MAX_SEEN_KEYS = 500;
 const seenEventKeys = new Map();
 
@@ -43,7 +43,7 @@ function isDuplicate(key) {
 }
 
 function createMqttBridgeClient() {
-  // Estable entre reinicios (no aleatorio): necesario si en el futuro se activa sesión persistente (clean:false).
+  // Stable across restarts (not random): needed if persistent sessions (clean:false) are enabled in the future.
   const clientId = config.clientIdPrefix;
   let currentReconnectDelay = config.initialReconnectMs;
   const isSecure = config.protocol === 'mqtts';
@@ -51,7 +51,7 @@ function createMqttBridgeClient() {
   const connectOptions = {
     host: config.host,
     port: config.port,
-    protocol: config.protocol, // 'mqtts' => TLS obligatorio; 'mqtt' solo permitido en desarrollo local
+    protocol: config.protocol, // 'mqtts' => TLS mandatory; 'mqtt' only allowed in local development
     protocolVersion: config.protocolVersion, // 4 = MQTT 3.1.1
     clientId,
     clean: true,
@@ -66,8 +66,8 @@ function createMqttBridgeClient() {
   }
 
   if (isSecure) {
-    connectOptions.rejectUnauthorized = true; // mantiene la validación de certificados TLS activa
-    connectOptions.minVersion = config.minTlsVersion; // exige TLS 1.2 o superior
+    connectOptions.rejectUnauthorized = true; // keeps TLS certificate validation enabled
+    connectOptions.minVersion = config.minTlsVersion; // requires TLS 1.2 or higher
   }
 
   const client = mqtt.connect(connectOptions);
@@ -76,23 +76,23 @@ function createMqttBridgeClient() {
     currentReconnectDelay = config.initialReconnectMs;
     client.options.reconnectPeriod = currentReconnectDelay;
     state.setConnected(true);
-    logger.info('Conexión establecida con el broker MQTT', { host: config.host, port: config.port, secure: isSecure });
+    logger.info('Connection established with the MQTT broker', { host: config.host, port: config.port, secure: isSecure });
 
     client.subscribe(config.topicSubscribe, { qos: config.qos }, (err) => {
       if (err) {
         state.setSubscribed(false);
         state.recordError(err.message);
-        logger.error('Fallo al suscribirse al topic', { topic: config.topicSubscribe, error: err.message });
+        logger.error('Failed to subscribe to topic', { topic: config.topicSubscribe, error: err.message });
         return;
       }
       state.setSubscribed(true);
-      logger.info('Suscripción correcta', { topic: config.topicSubscribe, qos: config.qos });
+      logger.info('Subscription successful', { topic: config.topicSubscribe, qos: config.qos });
       markHealthy();
     });
   });
 
   client.on('reconnect', () => {
-    logger.warn('Reintentando conexión con el broker MQTT', { delayMs: currentReconnectDelay });
+    logger.warn('Retrying connection to the MQTT broker', { delayMs: currentReconnectDelay });
   });
 
   client.on('close', () => {
@@ -101,19 +101,19 @@ function createMqttBridgeClient() {
     state.setSubscribed(false);
     currentReconnectDelay = Math.min(currentReconnectDelay * 2, config.maxReconnectMs);
     client.options.reconnectPeriod = currentReconnectDelay;
-    logger.warn('Conexión cerrada con el broker MQTT', { nextDelayMs: currentReconnectDelay });
+    logger.warn('Connection closed with the MQTT broker', { nextDelayMs: currentReconnectDelay });
   });
 
   client.on('offline', () => {
     markUnhealthy();
     state.setConnected(false);
-    logger.warn('Cliente MQTT fuera de línea');
+    logger.warn('MQTT client offline');
   });
 
   client.on('error', (err) => {
-    // mqtt.js gestiona el reintento internamente; solo registramos el error.
+    // mqtt.js handles retrying internally; we only log the error.
     state.recordError(err.message);
-    logger.error('Error en el cliente MQTT', { error: err.message });
+    logger.error('Error in the MQTT client', { error: err.message });
   });
 
   client.on('message', (topic, payloadBuffer) => {
@@ -121,7 +121,7 @@ function createMqttBridgeClient() {
     const result = validatePayload(payloadBuffer.toString('utf8'));
 
     if (!result.valid) {
-      logger.warn('Mensaje descartado: payload inválido', {
+      logger.warn('Message discarded: invalid payload', {
         topic,
         connectorId: connectorFallback,
         reason: result.reason,
@@ -131,7 +131,7 @@ function createMqttBridgeClient() {
 
     const dedupeKey = `${result.sessionId}|${result.eventType}|${result.transactionId}|${result.timestamp}`;
     if (isDuplicate(dedupeKey)) {
-      logger.warn('Evento duplicado descartado', {
+      logger.warn('Duplicate event discarded', {
         topic,
         connectorNumber: result.connectorNumber,
         eventType: result.eventType,
@@ -140,7 +140,7 @@ function createMqttBridgeClient() {
       return;
     }
 
-    logger.info('Evento OCPP recibido', {
+    logger.info('OCPP event received', {
       topic,
       connectorNumber: result.connectorNumber,
       sessionId: result.sessionId,
@@ -155,7 +155,7 @@ function createMqttBridgeClient() {
       transactionId: result.transactionId,
     });
 
-    // Reenvío a la cola interna (RabbitMQ propio, no EWH) para persistencia/correlación aguas abajo.
+    // Forward to the internal queue (our own RabbitMQ, not EWH) for downstream persistence/correlation.
     forwardOcppEvent({
       schemaVersion: result.schemaVersion,
       sessionOcppId: result.sessionId,
@@ -166,7 +166,7 @@ function createMqttBridgeClient() {
       rawPayload: result.raw,
     }).then((forwarded) => {
       if (!forwarded) {
-        logger.error('Evento OCPP validado pero NO reenviado a la cola interna (ver error anterior)', {
+        logger.error('OCPP event validated but NOT forwarded to the internal queue (see previous error)', {
           transactionId: result.transactionId,
           eventType: result.eventType,
         });

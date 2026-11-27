@@ -1,4 +1,4 @@
-// Validación estructural según el contrato MQTT de onboarding de EWH:
+// Structural validation according to EWH's onboarding MQTT contract:
 // { v, id: "plb_cs_c<1-4>_session", ts (ISO 8601 UTC), event: started|stopped|issue, transaction_id, reason?, issue?, info? }
 const REQUIRED_FIELDS = ['v', 'id', 'ts', 'event', 'transaction_id'];
 const VALID_EVENTS = ['started', 'stopped', 'issue'];
@@ -44,7 +44,7 @@ function validatePayload(rawMessage) {
     eventType: parsed.event,
     transactionId: parsed.transaction_id,
     timestamp: parsed.ts,
-    // Payload completo (incluye reason/issue/info opcionales) para reenvío/persistencia; no se loguea tal cual.
+    // Full payload (includes optional reason/issue/info) for forwarding/persistence; not logged as-is.
     raw: parsed,
   };
 }

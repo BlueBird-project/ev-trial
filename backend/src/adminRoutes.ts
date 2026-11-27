@@ -5,9 +5,9 @@ import { randomUUID } from 'crypto';
 import { Request, Response, NextFunction, Express } from 'express';
 import type { Pool } from 'mysql2/promise';
 
-// Saneamiento de plantillas de email (misma librería y criterio que karno-mail-service, adaptado:
-// sin soporte de imágenes porque no tenemos un endpoint propio de subida de medios). Nunca permite
-// <script>, manejadores on* ni URIs javascript:.
+// Email template sanitization (same library and criteria as karno-mail-service, adapted:
+// no image support because we don't have our own media upload endpoint). Never allows
+// <script>, on* handlers, or javascript: URIs.
 const TEMPLATE_SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
   allowedTags: ['p', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'h1', 'h2', 'h3', 'h4', 'ul', 'ol', 'li', 'a', 'span', 'div', 'blockquote', 'hr'],
   allowedAttributes: {
@@ -32,24 +32,24 @@ function sanitizeTemplateHtml(html: string): string {
   return sanitizeHtml(html || '', TEMPLATE_SANITIZE_OPTIONS);
 }
 
-// --- Configuración (vía variables de entorno, sin valores secretos hardcodeados) ---
+// --- Configuration (via environment variables, no hardcoded secret values) ---
 const ADMIN_API_TOKEN = process.env.ADMIN_API_TOKEN || '';
 const MQTT_BRIDGE_URL = process.env.MQTT_BRIDGE_URL || 'http://mqtt-bridge:8081';
 const OCPP_CONSUMER_URL = process.env.OCPP_CONSUMER_URL || 'http://ocpp-consumer:8082';
 const EMAIL_NOTIFICATIONS_URL = process.env.EMAIL_NOTIFICATIONS_URL || 'http://email-notifications:8084';
-// Mismo secreto compartido que usa el relay de /api/sessions/:id/email-notification en server.ts,
-// para llamar a los endpoints internos de escritura de email-notifications (registro/reconciliación).
+// Same shared secret used by the relay at /api/sessions/:id/email-notification in server.ts,
+// to call the internal write endpoints of email-notifications (registration/reconciliation).
 const INTERNAL_SERVICE_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || '';
 const RABBITMQ_MGMT_URL = process.env.RABBITMQ_MGMT_URL || 'http://rabbitmq:15672';
 const RABBITMQ_MGMT_USER = process.env.RABBITMQ_MGMT_USER || 'guest';
 const RABBITMQ_MGMT_PASS = process.env.RABBITMQ_MGMT_PASS || 'guest';
-// Sesión local automática SOLO para desarrollo: deshabilitada por defecto. Se activa únicamente en
-// docker-compose.mqtt-local.yml (nunca en la configuración que apunta al sandbox real).
+// Automatic local session, FOR DEVELOPMENT ONLY: disabled by default. Only enabled in
+// docker-compose.mqtt-local.yml (never in the configuration that points to the real sandbox).
 const ADMIN_LOCAL_AUTO_LOGIN = process.env.ADMIN_LOCAL_AUTO_LOGIN === 'true';
 const SESSION_COOKIE_NAME = 'integration_monitor_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 horas
 
-// --- Sesiones locales en memoria: nunca contienen ni derivan de ADMIN_API_TOKEN. ---
+// --- In-memory local sessions: never contain or derive from ADMIN_API_TOKEN. ---
 const localSessions = new Map<string, number>(); // sessionId -> expiresAt
 
 function createLocalSession(): string {
@@ -82,9 +82,9 @@ function parseCookies(header: string | undefined): Record<string, string> {
   return cookies;
 }
 
-// Defensa en profundidad: aunque ADMIN_LOCAL_AUTO_LOGIN esté activo, el bootstrap de sesión
-// SOLO se concede si la petición llega desde una red privada/loopback (tráfico interno de
-// Docker o del propio equipo), nunca desde una dirección pública.
+// Defense in depth: even if ADMIN_LOCAL_AUTO_LOGIN is enabled, the session bootstrap
+// is ONLY granted if the request comes from a private/loopback network (internal
+// Docker or team-local traffic), never from a public address.
 function isPrivateNetworkAddress(address: string | undefined): boolean {
   if (!address) return false;
   const addr = address.replace('::ffff:', '');
@@ -95,10 +95,10 @@ function isPrivateNetworkAddress(address: string | undefined): boolean {
   return false;
 }
 
-// --- Control de acceso: todas las rutas /api/admin/* exigen un token de administrador VÁLIDO
-// o una sesión local previamente concedida por /api/admin/bootstrap. ---
-// No hay valor por defecto "de fábrica": si ADMIN_API_TOKEN no está configurado Y no hay sesión
-// local activa, las rutas quedan deshabilitadas/protegidas en vez de aceptar cualquier petición.
+// --- Access control: all /api/admin/* routes require a VALID admin token
+// or a local session previously granted by /api/admin/bootstrap. ---
+// There is no "factory default" value: if ADMIN_API_TOKEN is not configured AND there is no
+// active local session, the routes remain disabled/protected instead of accepting any request.
 export function requireAdminToken(req: Request, res: Response, next: NextFunction) {
   const cookies = parseCookies(req.headers.cookie);
   if (isValidLocalSession(cookies[SESSION_COOKIE_NAME])) {
@@ -107,12 +107,12 @@ export function requireAdminToken(req: Request, res: Response, next: NextFunctio
   }
 
   if (!ADMIN_API_TOKEN) {
-    res.status(503).json({ error: 'Integration Monitor deshabilitado: falta configurar ADMIN_API_TOKEN' });
+    res.status(503).json({ error: 'Integration Monitor disabled: ADMIN_API_TOKEN is not configured' });
     return;
   }
   const provided = req.header('x-admin-token') || (req.query.token as string | undefined);
   if (provided !== ADMIN_API_TOKEN) {
-    res.status(401).json({ error: 'No autorizado: falta sesión local válida o token de administrador' });
+    res.status(401).json({ error: 'Unauthorized: missing valid local session or admin token' });
     return;
   }
   next();
@@ -173,8 +173,8 @@ function httpPostJson(url: string, payload: unknown, timeoutMs = 5000): Promise<
   });
 }
 
-// Variante con el header de autenticación interna, para los endpoints de escritura de
-// email-notifications (registro de contactos / reconciliación / verificación SMTP).
+// Variant with the internal authentication header, for the write endpoints of
+// email-notifications (contact registration / reconciliation / SMTP verification).
 function httpPostJsonInternal(url: string, payload: unknown, timeoutMs = 5000): Promise<any> {
   return new Promise((resolve) => {
     const data = Buffer.from(JSON.stringify(payload || {}));
@@ -232,8 +232,8 @@ async function getAggregatedStatus(pool: Pool) {
   const demoModeAvailable =
     mqttBridge.ok && mqttBridge.body?.mode === 'local' && ocppConsumer.ok && ocppConsumer.body?.demoControlsEnabled === true;
 
-  // Entorno visible en la UI: una única fuente de verdad calculada en el servidor, nunca supuesta
-  // por el frontend. 'offline' si ni siquiera se puede hablar con mqtt-bridge.
+  // Environment shown in the UI: a single source of truth calculated on the server, never assumed
+  // by the frontend. 'offline' if we can't even talk to mqtt-bridge.
   let environment: 'offline' | 'ewh_sandbox' | 'local_demo' | 'local_restricted' = 'offline';
   if (mqttBridge.ok) {
     if (mqttBridge.body?.mode === 'sandbox') environment = 'ewh_sandbox';
@@ -244,7 +244,7 @@ async function getAggregatedStatus(pool: Pool) {
     environment,
     mqttBridge: mqttBridge.ok ? mqttBridge.body : { reachable: false },
     ocppConsumer: ocppConsumer.ok ? ocppConsumer.body : { reachable: false },
-    // Nunca incluye direcciones de email: email-notifications solo expone contadores/estado en /status.
+    // Never includes email addresses: email-notifications only exposes counters/status at /status.
     emailNotifications: emailNotifications.ok ? emailNotifications.body : { reachable: false },
     rabbitmq: { reachable: rabbitmq.ok },
     mysql: { reachable: mysqlOk },
@@ -252,8 +252,8 @@ async function getAggregatedStatus(pool: Pool) {
   };
 }
 
-// Reutilizado por /api/admin/event-mappings/seed-demo: solo permite sembrar mapeos de demostración
-// cuando el entorno es realmente local (mismo criterio que los controles de demo OCPP existentes).
+// Reused by /api/admin/event-mappings/seed-demo: only allows seeding demo mappings
+// when the environment is genuinely local (same criteria as the existing OCPP demo controls).
 async function checkDemoModeAvailable(): Promise<boolean> {
   const [mqttBridge, ocppConsumer] = await Promise.all([
     httpGetJson(`${MQTT_BRIDGE_URL}/status`),
@@ -265,18 +265,18 @@ async function checkDemoModeAvailable(): Promise<boolean> {
 export function registerAdminRoutes(app: Express, pool: Pool) {
   const router = app;
 
-  // Bootstrap de sesión local: NO requiere token. Solo concede sesión si ADMIN_LOCAL_AUTO_LOGIN=true
-  // (flag de backend, jamás enviado al navegador) Y la petición llega de una red privada/loopback.
-  // Esto es exclusivamente para desarrollo local; en cualquier otro caso no concede nada y el resto
-  // de rutas siguen exigiendo el token de administrador como hasta ahora.
+  // Local session bootstrap: does NOT require a token. Only grants a session if ADMIN_LOCAL_AUTO_LOGIN=true
+  // (backend flag, never sent to the browser) AND the request comes from a private/loopback network.
+  // This is exclusively for local development; in any other case it grants nothing and the rest
+  // of the routes keep requiring the admin token as before.
   router.get('/api/admin/bootstrap', (req: Request, res: Response) => {
     if (!ADMIN_LOCAL_AUTO_LOGIN) {
-      res.status(403).json({ granted: false, reason: 'ADMIN_LOCAL_AUTO_LOGIN no está activo en este entorno' });
+      res.status(403).json({ granted: false, reason: 'ADMIN_LOCAL_AUTO_LOGIN is not enabled in this environment' });
       return;
     }
     const remoteAddress = req.socket.remoteAddress;
     if (!isPrivateNetworkAddress(remoteAddress)) {
-      res.status(403).json({ granted: false, reason: 'Origen no reconocido como red privada/local' });
+      res.status(403).json({ granted: false, reason: 'Origin not recognized as a private/local network' });
       return;
     }
 
@@ -293,7 +293,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
     try {
       res.json(await getAggregatedStatus(pool));
     } catch (error) {
-      console.error('Error obteniendo estado agregado:', error);
+      console.error('Error getting aggregated status:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -310,7 +310,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       );
       res.json(rows);
     } catch (error) {
-      console.error('Error listando ocpp_events_log:', error);
+      console.error('Error listing ocpp_events_log:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -327,7 +327,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       );
       res.json({ links, candidates });
     } catch (error) {
-      console.error('Error listando correlaciones:', error);
+      console.error('Error listing correlations:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -337,7 +337,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       const { transactionId } = req.params;
       const { confirmedBy, trialSessionId } = req.body;
       if (!confirmedBy || typeof confirmedBy !== 'string' || !confirmedBy.trim()) {
-        res.status(400).json({ error: 'confirmedBy es obligatorio' });
+        res.status(400).json({ error: 'confirmedBy is required' });
         return;
       }
       const result = await httpPostJson(`${OCPP_CONSUMER_URL}/admin/confirm-link`, {
@@ -346,61 +346,61 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
         trialSessionId: trialSessionId || undefined,
       });
       if (result.ok) {
-        // Reconciliación (Prioridad 1): si había un Welcome pendiente por 'skipped_no_link', se
-        // reevalúa ahora que la correlación quedó confirmada. Nunca crea una transacción nueva.
+        // Reconciliation (Priority 1): if there was a Welcome pending due to 'skipped_no_link', it
+        // is re-evaluated now that the correlation has been confirmed. Never creates a new transaction.
         const reconcile = await httpPostJsonInternal(`${EMAIL_NOTIFICATIONS_URL}/internal/reconcile`, { transactionId });
         res.status(200).json({ ...result.body, emailReconciliation: reconcile.ok ? reconcile.body : null });
         return;
       }
-      res.status(result.status || 502).json(result.body || { error: result.error || 'Fallo al confirmar' });
+      res.status(result.status || 502).json(result.body || { error: result.error || 'Failed to confirm' });
     } catch (error) {
-      console.error('Error confirmando correlación:', error);
+      console.error('Error confirming correlation:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // Reconciliación manual bajo demanda (p. ej. tras confirmar un vínculo fuera de esta misma
-  // llamada, o para reintentar sin volver a confirmar nada). Nunca crea datos OCPP nuevos.
+  // Manual on-demand reconciliation (e.g. after confirming a link outside this same
+  // call, or to retry without reconfirming anything). Never creates new OCPP data.
   router.post('/api/admin/email-notifications/reconcile', requireAdminToken, async (req: Request, res: Response) => {
     try {
       const { transactionId } = req.body;
       if (!transactionId) {
-        res.status(400).json({ error: 'transactionId es obligatorio' });
+        res.status(400).json({ error: 'transactionId is required' });
         return;
       }
       const result = await httpPostJsonInternal(`${EMAIL_NOTIFICATIONS_URL}/internal/reconcile`, { transactionId });
-      res.status(result.ok ? 200 : result.status || 502).json(result.body || { error: result.error || 'Fallo al reconciliar' });
+      res.status(result.ok ? 200 : result.status || 502).json(result.body || { error: result.error || 'Failed to reconcile' });
     } catch (error) {
-      console.error('Error reconciliando notificación de email:', error);
+      console.error('Error reconciling email notification:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // Verifica la conexión SMTP configurada SIN enviar ningún correo (Prioridad 3).
+  // Verifies the configured SMTP connection WITHOUT sending any email (Priority 3).
   router.post('/api/admin/email-notifications/smtp-verify', requireAdminToken, async (_req: Request, res: Response) => {
     try {
       const result = await httpPostJsonInternal(`${EMAIL_NOTIFICATIONS_URL}/internal/smtp/verify`, {});
-      res.status(result.status || (result.ok ? 200 : 502)).json(result.body || { error: result.error || 'Fallo al verificar SMTP' });
+      res.status(result.status || (result.ok ? 200 : 502)).json(result.body || { error: result.error || 'Failed to verify SMTP' });
     } catch (error) {
-      console.error('Error verificando SMTP:', error);
+      console.error('Error verifying SMTP:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // Actividad reciente de notificaciones por email: SOLO metadatos (transaction_id, tipo de evento,
-  // tipo de notificación, estado de envío, timestamp, indicador de limpieza de RAM). Nunca direcciones.
+  // Recent email notification activity: ONLY metadata (transaction_id, event type,
+  // notification type, send status, timestamp, RAM-cleared indicator). Never addresses.
   router.get('/api/admin/email-notifications/recent', requireAdminToken, async (_req: Request, res: Response) => {
     try {
       const result = await httpGetJson(`${EMAIL_NOTIFICATIONS_URL}/internal/notifications/recent`);
       res.json(result.ok ? result.body : { recent: [] });
     } catch (error) {
-      console.error('Error listando actividad de email-notifications:', error);
+      console.error('Error listing email-notifications activity:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // --- Email Templates (FASE 1): CRUD persistente en MySQL. El HTML siempre se sanea en el ---
-  // servidor antes de guardarse; nunca se confía en el HTML ya saneado que venga del cliente.
+  // --- Email Templates (PHASE 1): persistent CRUD in MySQL. The HTML is always sanitized on the ---
+  // server before being saved; already-sanitized HTML coming from the client is never trusted.
   router.get('/api/admin/email-templates', requireAdminToken, async (_req: Request, res: Response) => {
     try {
       const [rows] = await pool.query(
@@ -408,7 +408,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       );
       res.json({ templates: rows });
     } catch (error) {
-      console.error('Error listando plantillas:', error);
+      console.error('Error listing templates:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -417,12 +417,12 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
     try {
       const [rows]: any = await pool.query(`SELECT * FROM email_templates WHERE id = ?`, [req.params.id]);
       if (rows.length === 0) {
-        res.status(404).json({ error: 'Plantilla no encontrada' });
+        res.status(404).json({ error: 'Template not found' });
         return;
       }
       res.json({ template: rows[0] });
     } catch (error) {
-      console.error('Error obteniendo plantilla:', error);
+      console.error('Error getting template:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -431,7 +431,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
     try {
       const { name, subject, bodyHtml, bodyText } = req.body;
       if (!name?.trim() || !subject?.trim() || typeof bodyHtml !== 'string') {
-        res.status(400).json({ error: 'name, subject y bodyHtml son obligatorios' });
+        res.status(400).json({ error: 'name, subject and bodyHtml are required' });
         return;
       }
       const id = randomUUID();
@@ -442,7 +442,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       );
       res.status(201).json({ id });
     } catch (error) {
-      console.error('Error creando plantilla:', error);
+      console.error('Error creating template:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -451,7 +451,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
     try {
       const { name, subject, bodyHtml, bodyText } = req.body;
       if (!name?.trim() || !subject?.trim() || typeof bodyHtml !== 'string') {
-        res.status(400).json({ error: 'name, subject y bodyHtml son obligatorios' });
+        res.status(400).json({ error: 'name, subject and bodyHtml are required' });
         return;
       }
       const safeHtml = sanitizeTemplateHtml(bodyHtml);
@@ -460,12 +460,12 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
         [name.trim(), subject.trim(), safeHtml, bodyText || null, req.params.id]
       );
       if (result.affectedRows === 0) {
-        res.status(404).json({ error: 'Plantilla no encontrada' });
+        res.status(404).json({ error: 'Template not found' });
         return;
       }
       res.json({ status: 'success' });
     } catch (error) {
-      console.error('Error actualizando plantilla:', error);
+      console.error('Error updating template:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -474,7 +474,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
     try {
       const [rows]: any = await pool.query(`SELECT * FROM email_templates WHERE id = ?`, [req.params.id]);
       if (rows.length === 0) {
-        res.status(404).json({ error: 'Plantilla no encontrada' });
+        res.status(404).json({ error: 'Template not found' });
         return;
       }
       const original = rows[0];
@@ -485,7 +485,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       );
       res.status(201).json({ id });
     } catch (error) {
-      console.error('Error duplicando plantilla:', error);
+      console.error('Error duplicating template:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -497,23 +497,23 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
         [req.params.id]
       );
       if (mappingRows.length > 0) {
-        res.status(409).json({ error: 'No se puede eliminar: la plantilla está en uso por una asociación de eventos. Elimina primero la asociación.' });
+        res.status(409).json({ error: 'Cannot delete: this template is used by an event mapping. Remove the mapping first.' });
         return;
       }
       const [result]: any = await pool.query(`DELETE FROM email_templates WHERE id = ?`, [req.params.id]);
       if (result.affectedRows === 0) {
-        res.status(404).json({ error: 'Plantilla no encontrada' });
+        res.status(404).json({ error: 'Template not found' });
         return;
       }
       res.json({ status: 'success' });
     } catch (error) {
-      console.error('Error eliminando plantilla:', error);
+      console.error('Error deleting template:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // Previsualización: reutiliza el ÚNICO renderizador de variables (email-notifications), para que
-  // la vista previa coincida exactamente con lo que se enviaría de verdad. No envía ningún correo.
+  // Preview: reuses the ONE variable renderer (email-notifications), so that
+  // the preview matches exactly what would actually be sent. Sends no email.
   router.post('/api/admin/email-templates/preview', requireAdminToken, async (req: Request, res: Response) => {
     try {
       const { subject, bodyHtml, variables } = req.body;
@@ -522,15 +522,15 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
         bodyHtml,
         variables: variables || {},
       });
-      res.status(result.ok ? 200 : result.status || 502).json(result.body || { error: 'Fallo al previsualizar' });
+      res.status(result.ok ? 200 : result.status || 502).json(result.body || { error: 'Preview failed' });
     } catch (error) {
-      console.error('Error previsualizando plantilla:', error);
+      console.error('Error previewing template:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // --- Event Mappings (FASE 2): asociación evento OCPP -> plantilla. VACÍA por defecto; activar ---
-  // un mapeo real es SIEMPRE una acción explícita desde esta API (nunca automática al desplegar).
+  // --- Event Mappings (PHASE 2): OCPP event -> template association. EMPTY by default; activating ---
+  // a real mapping is ALWAYS an explicit action from this API (never automatic on deploy).
   router.get('/api/admin/event-mappings', requireAdminToken, async (_req: Request, res: Response) => {
     try {
       const [rows] = await pool.query(
@@ -541,7 +541,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       );
       res.json({ mappings: rows });
     } catch (error) {
-      console.error('Error listando event mappings:', error);
+      console.error('Error listing event mappings:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -550,15 +550,15 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
     try {
       const { eventType, issueCode, templateId, isActive, createdBy } = req.body;
       if (!['started', 'stopped', 'issue'].includes(eventType)) {
-        res.status(400).json({ error: "eventType debe ser 'started', 'stopped' o 'issue'" });
+        res.status(400).json({ error: "eventType must be 'started', 'stopped' or 'issue'" });
         return;
       }
       if (eventType === 'issue' && !issueCode?.trim()) {
-        res.status(400).json({ error: "issueCode es obligatorio cuando eventType es 'issue'" });
+        res.status(400).json({ error: "issueCode is required when eventType is 'issue'" });
         return;
       }
       if (!templateId) {
-        res.status(400).json({ error: 'templateId es obligatorio' });
+        res.status(400).json({ error: 'templateId is required' });
         return;
       }
       const normalizedCode = eventType === 'issue' ? issueCode.trim() : null;
@@ -570,10 +570,10 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       res.status(201).json({ id: result.insertId });
     } catch (error: any) {
       if (error?.code === 'ER_DUP_ENTRY') {
-        res.status(409).json({ error: 'Ya existe una asociación para ese tipo de evento / código' });
+        res.status(409).json({ error: 'A mapping for that event type/code already exists' });
         return;
       }
-      console.error('Error creando event mapping:', error);
+      console.error('Error creating event mapping:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -592,18 +592,18 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
         params.push(Boolean(isActive));
       }
       if (fields.length === 0) {
-        res.status(400).json({ error: 'Nada que actualizar' });
+        res.status(400).json({ error: 'Nothing to update' });
         return;
       }
       params.push(req.params.id);
       const [result]: any = await pool.query(`UPDATE email_event_mappings SET ${fields.join(', ')} WHERE id = ?`, params);
       if (result.affectedRows === 0) {
-        res.status(404).json({ error: 'Asociación no encontrada' });
+        res.status(404).json({ error: 'Mapping not found' });
         return;
       }
       res.json({ status: 'success' });
     } catch (error) {
-      console.error('Error actualizando event mapping:', error);
+      console.error('Error updating event mapping:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -612,23 +612,23 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
     try {
       const [result]: any = await pool.query(`DELETE FROM email_event_mappings WHERE id = ?`, [req.params.id]);
       if (result.affectedRows === 0) {
-        res.status(404).json({ error: 'Asociación no encontrada' });
+        res.status(404).json({ error: 'Mapping not found' });
         return;
       }
       res.json({ status: 'success' });
     } catch (error) {
-      console.error('Error eliminando event mapping:', error);
+      console.error('Error deleting event mapping:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // Siembra EXPLÍCITA de mapeos de demostración (started->Welcome, stopped->Finished), SOLO si el
-  // entorno es realmente local (mismo criterio que los controles de demo OCPP). Idempotente.
+  // EXPLICIT seeding of demo mappings (started->Welcome, stopped->Finished), ONLY if the
+  // environment is genuinely local (same criteria as the OCPP demo controls). Idempotent.
   router.post('/api/admin/event-mappings/seed-demo', requireAdminToken, async (_req: Request, res: Response) => {
     try {
       const available = await checkDemoModeAvailable();
       if (!available) {
-        res.status(403).json({ error: 'Solo disponible en LOCAL DEMO (mqtt-bridge local + DEMO_CONTROLS_ENABLED)' });
+        res.status(403).json({ error: 'Only available in LOCAL DEMO mode (mqtt-bridge local + DEMO_CONTROLS_ENABLED)' });
         return;
       }
       const [templates]: any = await pool.query(
@@ -637,7 +637,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       const welcome = templates.find((t: any) => t.name === 'Welcome (demo)');
       const finished = templates.find((t: any) => t.name === 'Finished (demo)');
       if (!welcome || !finished) {
-        res.status(500).json({ error: 'Plantillas de demo no encontradas (faltó aplicar la migración 006)' });
+        res.status(500).json({ error: 'Demo templates not found (migration 006 may not have been applied)' });
         return;
       }
       await pool.query(
@@ -654,18 +654,18 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       );
       res.json({ status: 'success' });
     } catch (error) {
-      console.error('Error sembrando mapeos de demo:', error);
+      console.error('Error seeding demo mappings:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // --- Send Test Email (FASE 3): sin encuesta, sin pago, sin OCPP. Reutiliza email-notifications ---
-  // y Nodemailer; respeta TODAS las mismas salvaguardas (dry-run, modo, rate limit, allowlist opcional).
+  // --- Send Test Email (PHASE 3): no survey, no payment, no OCPP. Reuses email-notifications ---
+  // and Nodemailer; respects ALL the same safeguards (dry-run, mode, rate limit, optional allowlist).
   router.post('/api/admin/send-test-email', requireAdminToken, async (req: Request, res: Response) => {
     try {
       const { templateId, to, variables } = req.body;
       if (!templateId || !to) {
-        res.status(400).json({ error: 'templateId y to son obligatorios' });
+        res.status(400).json({ error: 'templateId and to are required' });
         return;
       }
       const result = await httpPostJsonInternal(`${EMAIL_NOTIFICATIONS_URL}/internal/send-test`, {
@@ -673,9 +673,9 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
         to,
         variables: variables || {},
       });
-      res.status(result.ok ? 200 : result.status || 502).json(result.body || { error: result.error || 'Fallo al enviar' });
+      res.status(result.ok ? 200 : result.status || 502).json(result.body || { error: result.error || 'Failed to send' });
     } catch (error) {
-      console.error('Error en envío manual de prueba:', error);
+      console.error('Error in manual test send:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -688,7 +688,7 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       );
       res.json(rows);
     } catch (error) {
-      console.error('Error listando user_events_outbox:', error);
+      console.error('Error listing user_events_outbox:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -696,9 +696,9 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
   router.post('/api/admin/user-events/publish-pending', requireAdminToken, async (_req: Request, res: Response) => {
     try {
       const result = await httpPostJson(`${OCPP_CONSUMER_URL}/admin/publish-pending`, {});
-      res.status(result.ok ? 200 : result.status || 502).json(result.body || { error: result.error || 'Fallo al publicar' });
+      res.status(result.ok ? 200 : result.status || 502).json(result.body || { error: result.error || 'Failed to publish' });
     } catch (error) {
-      console.error('Error publicando user_events pendientes:', error);
+      console.error('Error publishing pending user_events:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -713,18 +713,18 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
         demoRunId,
         issueCode,
       });
-      res.status(result.ok ? 200 : result.status || 502).json(result.body || { error: result.error || 'Fallo al simular' });
+      res.status(result.ok ? 200 : result.status || 502).json(result.body || { error: result.error || 'Failed to simulate' });
     } catch (error) {
-      console.error('Error simulando evento de demo:', error);
+      console.error('Error simulating demo event:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // Limpieza: SOLO filas marcadas explícitamente is_demo=true. Nunca toca encuestas/transacciones reales.
+  // Cleanup: ONLY rows explicitly marked is_demo=true. Never touches real surveys/transactions.
   router.post('/api/admin/demo/cleanup', requireAdminToken, async (req: Request, res: Response) => {
     try {
       if (req.body?.confirm !== true) {
-        res.status(400).json({ error: 'Debe confirmarse explícitamente con { "confirm": true }' });
+        res.status(400).json({ error: 'Must be explicitly confirmed with { "confirm": true }' });
         return;
       }
 
@@ -757,20 +757,20 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
       const [r6]: any = await pool.query('DELETE FROM trial_sessions WHERE is_demo = TRUE');
       deleted.trialSessions = r6.affectedRows;
 
-      // Mapeos de demostración (is_demo=TRUE): nunca borra asociaciones reales de EWH.
+      // Demo mappings (is_demo=TRUE): never deletes real EWH associations.
       const [r7]: any = await pool.query('DELETE FROM email_event_mappings WHERE is_demo = TRUE');
       deleted.eventMappings = r7.affectedRows;
 
       res.json({ status: 'success', deleted });
     } catch (error) {
-      console.error('Error limpiando datos de demo:', error);
+      console.error('Error cleaning up demo data:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // --- SSE: Server-Sent Events con snapshot periódico (ver docs/ARCHITECTURE.md: polling corto del
-  // lado del servidor, ya que MySQL no ofrece un mecanismo simple de change-streams sin infraestructura
-  // adicional; SSE se usa como transporte hacia el navegador). ---
+  // --- SSE: Server-Sent Events with periodic snapshot (see docs/ARCHITECTURE.md: short server-side
+  // polling, since MySQL doesn't offer a simple change-streams mechanism without additional
+  // infrastructure; SSE is used as the transport to the browser). ---
   router.get('/api/admin/events/stream', requireAdminToken, async (req: Request, res: Response) => {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',

@@ -12,7 +12,7 @@ function createTransport() {
   });
 }
 
-// Nunca registra la dirección de email en los logs (solo un hash corto, útil para depurar sin exponer PII).
+// Never logs the email address (only a short hash, useful for debugging without exposing PII).
 function shortHash(value) {
   let hash = 0;
   for (let i = 0; i < value.length; i += 1) {
@@ -23,7 +23,7 @@ function shortHash(value) {
 
 async function sendMail({ to, subject, text }) {
   if (config.dryRun || !config.smtp.host) {
-    logger.info('EMAIL_DRY_RUN activo (o SMTP no configurado): correo simulado, no enviado', {
+    logger.info('EMAIL_DRY_RUN active (or SMTP not configured): simulated email, not sent', {
       recipientHash: shortHash(to),
       subject,
     });
@@ -32,7 +32,7 @@ async function sendMail({ to, subject, text }) {
 
   const transport = createTransport();
   const info = await transport.sendMail({ from: config.smtp.from, to, subject, text });
-  logger.info('Correo enviado', { recipientHash: shortHash(to), subject, messageId: info.messageId });
+  logger.info('Email sent', { recipientHash: shortHash(to), subject, messageId: info.messageId });
   return { simulated: false, messageId: info.messageId };
 }
 

@@ -1,7 +1,7 @@
 require('dotenv').config();
 
-// Host del broker LOCAL (Mosquitto de pruebas) al que se permite publicar user_events en esta fase.
-// NUNCA debe apuntar al sandbox real de EWH: se protege con una salvaguarda explícita en publisher.js.
+// Host of the LOCAL broker (test Mosquitto) to which user_events are allowed to be published at this stage.
+// Must NEVER point to the real EWH sandbox: protected by an explicit safeguard in publisher.js.
 const SANDBOX_HOST = 'sndbx.ewhindelang.de';
 
 module.exports = {

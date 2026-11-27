@@ -11,9 +11,9 @@ interface TemplateEditorProps {
   onChange: (html: string) => void;
 }
 
-// Editor visual HTML, mismo componente (Quill 1.3.7 vía CDN) que karno-mail-service. El HTML que
-// produce se sanea SIEMPRE en el servidor antes de guardarse (ver backend/src/adminRoutes.ts);
-// este editor nunca es la única línea de defensa.
+// Visual HTML editor, same component (Quill 1.3.7 via CDN) as karno-mail-service. The HTML it
+// produces is ALWAYS sanitized server-side before being saved (see backend/src/adminRoutes.ts);
+// this editor is never the only line of defense.
 export default function TemplateEditor({ value, onChange }: TemplateEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const quillRef = useRef<any>(null);

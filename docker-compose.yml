@@ -6,13 +6,17 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: rootpassword123
       MYSQL_DATABASE: ev_trial_demo
-    # Solo accesible desde la propia máquina (127.0.0.1): MySQL nunca debe quedar expuesto a la
-    # red si este compose se ejecuta en un servidor compartido/accesible externamente.
+    # Only accessible from the machine itself (127.0.0.1): MySQL must never be exposed to the
+    # network if this compose file runs on a shared/externally accessible server.
     ports:
       - "127.0.0.1:3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./backend/init.sql:/docker-entrypoint-initdb.d/init.sql
+      # Numeric prefix is required: the MySQL entrypoint runs /docker-entrypoint-initdb.d/*
+      # scripts in lexicographic order, and digits sort before letters, so without the "000_"
+      # prefix "init.sql" would run AFTER the numbered migrations on a genuinely empty volume
+      # (clean install) and fail with "table does not exist" errors.
+      - ./backend/init.sql:/docker-entrypoint-initdb.d/000_init.sql
       - ./backend/migrations/001_ocpp_integration.sql:/docker-entrypoint-initdb.d/002_ocpp_integration.sql
       - ./backend/migrations/002_ocpp_correlation_fix.sql:/docker-entrypoint-initdb.d/003_ocpp_correlation_fix.sql
       - ./backend/migrations/003_notifications_status.sql:/docker-entrypoint-initdb.d/004_notifications_status.sql
@@ -21,6 +25,7 @@ services:
       - ./backend/migrations/006_email_templates.sql:/docker-entrypoint-initdb.d/007_email_templates.sql
       - ./backend/migrations/007_charger_management.sql:/docker-entrypoint-initdb.d/008_charger_management.sql
       - ./backend/migrations/008_clarify_ocpp_identifiers.sql:/docker-entrypoint-initdb.d/009_clarify_ocpp_identifiers.sql
+      - ./backend/migrations/009_app_settings.sql:/docker-entrypoint-initdb.d/010_app_settings.sql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 10s
@@ -36,8 +41,8 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: guest
       RABBITMQ_DEFAULT_PASS: guest
-    # Solo accesible desde la propia máquina (127.0.0.1): igual que MySQL, nunca debe quedar
-    # expuesto a la red en un servidor compartido.
+    # Only accessible from the machine itself (127.0.0.1): same as MySQL, must never be
+    # exposed to the network on a shared server.
     ports:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
@@ -63,29 +68,29 @@ services:
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
       NODE_ENV: production
       PORT: 3001
-      # Integration Monitor (Admin Dashboard): token obligatorio para /api/admin/*.
-      # SOLO válido para desarrollo/demo local; cambiar o retirar antes de cualquier uso compartido.
+      # Integration Monitor (Admin Dashboard): token required for /api/admin/*.
+      # ONLY valid for local development/demo; change or remove before any shared use.
       ADMIN_API_TOKEN: local-dev-admin-token-change-me
-      # Sesión local automática (sin token manual): deshabilitada aquí a propósito. Solo se activa
-      # en docker-compose.mqtt-local.yml, nunca en esta configuración que apunta al sandbox real.
+      # Automatic local session (no manual token): disabled here on purpose. Only enabled
+      # in docker-compose.mqtt-local.yml, never in this configuration which points to the real sandbox.
       ADMIN_LOCAL_AUTO_LOGIN: "false"
       MQTT_BRIDGE_URL: http://mqtt-bridge:8081
       OCPP_CONSUMER_URL: http://ocpp-consumer:8082
       RABBITMQ_MGMT_URL: http://rabbitmq:15672
       RABBITMQ_MGMT_USER: guest
       RABBITMQ_MGMT_PASS: guest
-      # Relay de captura opcional de email (nunca persistido): el backend reenvía al servicio
-      # desacoplado email-notifications, autenticado con un secreto compartido solo de red interna.
+      # Optional email capture relay (never persisted): the backend forwards to the
+      # decoupled email-notifications service, authenticated with a shared secret for internal network use only.
       EMAIL_NOTIFICATIONS_URL: http://email-notifications:8084
-      # SOLO válido para desarrollo/demo local; cambiar antes de cualquier uso compartido.
+      # ONLY valid for local development/demo; change before any shared use.
       INTERNAL_SERVICE_TOKEN: local-dev-internal-token-change-me
-      # Anti-abuso en el endpoint público de registro de contacto (destinatarios dinámicos).
+      # Anti-abuse on the public contact registration endpoint (dynamic recipients).
       MAX_EMAIL_REGISTRATIONS_PER_IP_PER_MINUTE: 5
       MAX_EMAIL_REGISTRATIONS_GLOBAL_PER_MINUTE: 30
-      # Gestión de cargadores (Charger Management, petición Jorit/Eduardo 26/11/2026): URL pública
-      # usada para construir la URL de cada QR (/bluebird/:hash) y mostrarla/copiarla en el panel
-      # admin. En local, localhost; para el despliegue de EWH, cambiar a
-      # https://laden.energiewendeinfrastruktur.de (nunca hardcodear esto en el frontend).
+      # Charger management (Charger Management, Jorit/Eduardo request 2026-11-26): public URL
+      # used to build each QR code's URL (/bluebird/:hash) and show/copy it in the admin
+      # panel. Locally, localhost; for the EWH deployment, change to
+      # https://laden.energiewendeinfrastruktur.de (never hardcode this in the frontend).
       PUBLIC_BASE_URL: http://localhost:5173
     ports:
       - "3001:3001"
@@ -137,7 +142,7 @@ services:
     networks:
       - ev-network
 
-  # Fase 1-2: cliente MQTT de solo lectura hacia el sandbox OCPP de EWH + reenvío a RabbitMQ interno.
+  # Phase 1-2: read-only MQTT client toward the EWH OCPP sandbox + forwarding to internal RabbitMQ.
   mqtt-bridge:
     build:
       context: ./mqtt-bridge
@@ -157,7 +162,7 @@ services:
       MQTT_HEALTH_FILE: /tmp/mqtt-bridge-healthy
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
       OCPP_EVENTS_QUEUE: ocpp_manager_events
-      # Fanout: el mismo evento también se reenvía a email-notifications (ver OCPP_NOTIFICATIONS_QUEUE).
+      # Fanout: the same event is also forwarded to email-notifications (see OCPP_NOTIFICATIONS_QUEUE).
       OCPP_EVENTS_EXCHANGE: ocpp_manager_events_fanout
       OCPP_NOTIFICATIONS_QUEUE: ocpp_manager_events_notifications
       STATUS_PORT: 8081
@@ -170,7 +175,7 @@ services:
     networks:
       - ev-network
 
-  # Fase 2: persiste de forma idempotente los eventos OCPP y ejecuta la correlación conservadora con encuestas.
+  # Phase 2: idempotently persists OCPP events and runs conservative correlation with surveys.
   ocpp-consumer:
     build:
       context: ./ocpp-consumer
@@ -184,12 +189,12 @@ services:
       DB_USER: root
       DB_PASSWORD: rootpassword123
       DB_NAME: ev_trial_demo
-      # Fase 4 (user_events): deshabilitado por defecto; solo para pruebas manuales contra mosquitto-local.
+      # Phase 4 (user_events): disabled by default; only for manual tests against mosquitto-local.
       USER_EVENTS_ALLOW_PUBLISH: "false"
       USER_EVENTS_MQTT_URL: mqtt://mosquitto-local:1883
-      # Fase 6 (notificaciones, módulo ANTERIOR): dry-run, nunca se conecta a ocpp-consumer.js (código
-      # muerto desde la reunión del 23/11/2026). Superseded por el servicio email-notifications
-      # (abajo), que es el único que envía correos reales. Se deja configurado por compatibilidad.
+      # Phase 6 (notifications, PREVIOUS module): dry-run, never connects to ocpp-consumer.js (code
+      # dead since the 2026-11-23 meeting). Superseded by the email-notifications service
+      # (below), which is the only one that sends real emails. Left configured for compatibility.
       EMAIL_DRY_RUN: "true"
       SMTP_HOST: ""
       SMTP_PORT: 587
@@ -197,10 +202,10 @@ services:
       SMTP_USER: ""
       SMTP_PASS: ""
       SMTP_FROM: bluebird-ev-trial@example.com
-      # Integration Monitor: servidor interno de estado/acciones (solo red Docker, no publicado al host).
+      # Integration Monitor: internal status/actions server (Docker network only, not published to the host).
       ADMIN_PORT: 8082
       MQTT_BRIDGE_STATUS_URL: http://mqtt-bridge:8081/status
-      # Controles de demo deshabilitados por defecto; solo se activan explícitamente para una demostración local.
+      # Demo controls disabled by default; only explicitly enabled for a local demonstration.
       DEMO_CONTROLS_ENABLED: "false"
       DEMO_MQTT_URL: mqtt://mosquitto-local:1883
     depends_on:
@@ -211,9 +216,9 @@ services:
     networks:
       - ev-network
 
-  # Notificaciones por email al conductor (reunión 23/11/2026): servicio DESACOPLADO, con API interna
-  # propia. Las direcciones de email viven EXCLUSIVAMENTE en RAM de este proceso (ver
-  # email-notifications/src/contactStore.js); nunca se persisten en MySQL/logs/colas/topics.
+  # Email notifications to the driver (2026-11-23 meeting): DECOUPLED service, with its own
+  # internal API. Email addresses live EXCLUSIVELY in this process's RAM (see
+  # email-notifications/src/contactStore.js); never persisted to MySQL/logs/queues/topics.
   email-notifications:
     build:
       context: ./email-notifications
@@ -228,9 +233,9 @@ services:
       DB_USER: root
       DB_PASSWORD: rootpassword123
       DB_NAME: ev_trial_demo
-      # --- Modo de email (Prioridad 3): esta configuración base representa 'ewh_production' ---
-      # (sin Mailpit, sin simuladores). Sin SMTP configurado, EMAIL_DRY_RUN=true impide cualquier
-      # envío real hasta que EWH proporcione credenciales y se habilite explícitamente.
+      # --- Email mode (Priority 3): this base configuration represents 'ewh_production' ---
+      # (no Mailpit, no simulators). With no SMTP configured, EMAIL_DRY_RUN=true prevents any
+      # real sending until EWH provides credentials and it is explicitly enabled.
       EMAIL_MODE: ewh_production
       EMAIL_DRY_RUN: "true"
       SMTP_HOST: ""
@@ -240,20 +245,20 @@ services:
       SMTP_USER: ""
       SMTP_PASS: ""
       SMTP_FROM: bluebird-ev-trial@example.com
-      # El modo de pruebas con SMTP real NUNCA se activa en esta configuración base.
+      # The real-SMTP test mode is NEVER enabled in this base configuration.
       ENABLE_REAL_SMTP_TEST: "false"
       EMAIL_RECIPIENT_ALLOWLIST: "[]"
-      # Anti-abuso: destinatarios dinámicos están acotados por un tope de envíos reales/hora y de
-      # registros de contacto/minuto, incluso si algún día se activa el modo de pruebas reales.
+      # Anti-abuse: dynamic recipients are bounded by a cap on real sends/hour and
+      # contact registrations/minute, even if real test mode is ever enabled.
       MAX_REAL_SENDS_PER_HOUR: 20
       MAX_CONTACT_REGISTRATIONS_PER_MINUTE: 30
       INTERNAL_PORT: 8084
-      # SOLO válido para desarrollo/demo local; debe coincidir con el token del backend.
+      # ONLY valid for local development/demo; must match the backend's token.
       INTERNAL_SERVICE_TOKEN: local-dev-internal-token-change-me
-      # Allowlist de códigos de incidencia vacía: Jorit/Mona deben confirmar los códigos definitivos.
+      # Empty issue code allowlist: Jorit/Mona must confirm the definitive codes.
       ISSUE_CODE_ALLOWLIST: "[]"
       ISSUE_TEST_CODES_ENABLED: "false"
-      # TTLs conservadores SOLO de desarrollo; política máxima definitiva pendiente de aprobación EWH.
+      # Conservative TTLs for development ONLY; final maximum policy pending EWH approval.
       PENDING_CONTACT_TTL_MINUTES: 180
       ACTIVE_SESSION_TTL_MINUTES: 720
     depends_on:

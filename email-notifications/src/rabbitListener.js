@@ -1,4 +1,4 @@
-// Consumidor RabbitMQ de email-notifications: cola propia (fanout), independiente de ocpp-consumer.
+// RabbitMQ consumer for email-notifications: its own queue (fanout), independent of ocpp-consumer.
 const amqp = require('amqplib');
 const config = require('./config');
 const logger = require('./logger');
@@ -18,7 +18,7 @@ async function handleMessage(channel, msg) {
   try {
     event = JSON.parse(msg.content.toString('utf8'));
   } catch (err) {
-    logger.error('Mensaje de la cola interna no es JSON válido; se descarta', { error: err.message });
+    logger.error('Message from internal queue is not valid JSON; discarding', { error: err.message });
     channel.nack(msg, false, false);
     return;
   }
@@ -28,7 +28,7 @@ async function handleMessage(channel, msg) {
     channel.ack(msg);
     state.recordEvent(event.eventType);
   } catch (err) {
-    logger.error('Fallo procesando evento de notificaciones; se reencola tras una breve espera', {
+    logger.error('Failed processing notification event; requeueing after a short delay', {
       error: err.message,
       transactionId: event && event.transactionId,
     });
@@ -43,7 +43,7 @@ async function start() {
   try {
     connection = await amqp.connect(config.rabbitMqUrl);
   } catch (err) {
-    logger.error('No se pudo conectar a RabbitMQ; reintentando', { error: err.message, delayMs: reconnectDelay });
+    logger.error('Could not connect to RabbitMQ; retrying', { error: err.message, delayMs: reconnectDelay });
     state.setRabbitConnected(false);
     state.recordError(err.message);
     setTimeout(start, reconnectDelay);
@@ -56,10 +56,10 @@ async function start() {
 
   connection.on('error', (err) => {
     state.recordError(err.message);
-    logger.error('Error en la conexión a RabbitMQ', { error: err.message });
+    logger.error('Error in RabbitMQ connection', { error: err.message });
   });
   connection.on('close', () => {
-    logger.warn('Conexión a RabbitMQ cerrada; reintentando', { delayMs: reconnectDelay });
+    logger.warn('RabbitMQ connection closed; retrying', { delayMs: reconnectDelay });
     state.setRabbitConnected(false);
     setTimeout(start, reconnectDelay);
     reconnectDelay = Math.min(reconnectDelay * 2, config.maxReconnectMs);
@@ -71,12 +71,12 @@ async function start() {
   await channel.bindQueue(config.notificationsQueue, config.ocppEventsExchange, '');
   channel.prefetch(1);
 
-  logger.info('email-notifications conectado y consumiendo', { queue: config.notificationsQueue });
+  logger.info('email-notifications connected and consuming', { queue: config.notificationsQueue });
   state.setConsuming(true);
 
   channel.consume(config.notificationsQueue, (msg) => {
     handleMessage(channel, msg).catch((err) => {
-      logger.error('Error inesperado procesando mensaje', { error: err.message });
+      logger.error('Unexpected error processing message', { error: err.message });
     });
   });
 }

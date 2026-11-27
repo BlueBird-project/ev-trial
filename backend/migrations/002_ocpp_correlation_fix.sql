@@ -1,8 +1,8 @@
--- Migración 002: refinamiento del modelo de correlación encuesta <-> transacción OCPP.
--- Motivo: para el caso "ambiguous" NO se debe elegir arbitrariamente un candidato como principal
--- (eso reintroduciría el riesgo de asociación incorrecta que esta fase busca evitar).
--- Por eso trial_session_id pasa a ser opcional en charging_session_links, y se registra
--- la lista completa de candidatos en una tabla aparte para revisión/confirmación manual.
+-- Migration 002: refinement of the survey <-> OCPP transaction correlation model.
+-- Reason: for the "ambiguous" case, a candidate must NOT be arbitrarily chosen as the primary one
+-- (that would reintroduce the risk of incorrect association that this phase aims to avoid).
+-- That is why trial_session_id becomes optional in charging_session_links, and the full list
+-- of candidates is recorded in a separate table for manual review/confirmation.
 
 USE ev_trial_demo;
 
@@ -17,4 +17,4 @@ CREATE TABLE IF NOT EXISTS charging_session_link_candidates (
   UNIQUE KEY uq_cslc_transaction_trial (transaction_id, trial_session_id)
 );
 
-SELECT 'Migración 002_ocpp_correlation_fix aplicada correctamente' AS message;
+SELECT 'Migration 002_ocpp_correlation_fix applied successfully' AS message;

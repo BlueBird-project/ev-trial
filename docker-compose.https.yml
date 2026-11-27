@@ -1,18 +1,18 @@
-# HTTPS opcional para el despliegue (FASE 5, ver docs/ARCHITECTURE.md y README). DESHABILITADO por
-# defecto: el desarrollo local sigue usando HTTP/localhost sin cambios (docker-compose.yml +
-# docker-compose.mqtt-local.yml funcionan exactamente igual que antes, sin este archivo).
+# Optional HTTPS for deployment (PHASE 5, see docs/ARCHITECTURE.md and README). DISABLED by
+# default: local development keeps using HTTP/localhost unchanged (docker-compose.yml +
+# docker-compose.mqtt-local.yml work exactly the same as before, without this file).
 #
-# Requiere: un dominio real (PUBLIC_DOMAIN en tu .env) que resuelva a este servidor, y los puertos
-# 80/443 disponibles. Nunca inventes un dominio ni actives esto sin autorización de quien gestiona
-# el DNS/infraestructura real (Jorit/EWH).
+# Requires: a real domain (PUBLIC_DOMAIN in your .env) that resolves to this server, and ports
+# 80/443 available. Never make up a domain or enable this without authorization from whoever manages
+# the real DNS/infrastructure (Jorit/EWH).
 #
-# Uso: cp Caddyfile.example Caddyfile (edítalo si no usas la variable PUBLIC_DOMAIN), luego:
+# Usage: cp Caddyfile.example Caddyfile (edit it if you don't use the PUBLIC_DOMAIN variable), then:
 #   docker compose -f docker-compose.yml -f docker-compose.mqtt-local.yml -f docker-compose.https.yml up -d
 #
-# IMPORTANTE: una vez Caddy gestiona el TLS externo, frontend/backend NO deben seguir publicando
-# sus puertos directamente al host en un despliegue real (solo en desarrollo local). Este override
-# no modifica esos puertos automáticamente: revisa docker-compose.yml antes de un despliegue real
-# y retira `ports:` de frontend/backend/rabbitmq/mysql si vas a exponer el servidor a otras redes.
+# IMPORTANT: once Caddy handles external TLS, frontend/backend must NOT keep publishing
+# their ports directly to the host in a real deployment (local development only). This override
+# does not modify those ports automatically: review docker-compose.yml before a real deployment
+# and remove `ports:` from frontend/backend/rabbitmq/mysql if you're going to expose the server to other networks.
 services:
   caddy:
     image: caddy:2-alpine
@@ -22,7 +22,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Define PUBLIC_DOMAIN (tu dominio real) en tu archivo .env}
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN (your real domain) in your .env file}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

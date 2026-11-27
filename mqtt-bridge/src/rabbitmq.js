@@ -1,11 +1,11 @@
-// Reenvío de eventos OCPP validados hacia el RabbitMQ INTERNO del proyecto (infraestructura propia).
-// Esto NO es una publicación hacia el sandbox de EWH: mqtt-bridge sigue siendo de solo lectura frente a EWH.
+// Forwarding of validated OCPP events to the project's INTERNAL RabbitMQ (our own infrastructure).
+// This is NOT a publication to the EWH sandbox: mqtt-bridge remains read-only with respect to EWH.
 //
-// Topología: se publica a un exchange FANOUT, con dos colas duraderas vinculadas:
-//  - config.ocppEventsQueue        -> consumida por ocpp-consumer (persistencia/correlación).
-//  - config.ocppNotificationsQueue -> consumida por email-notifications (avisos al conductor).
-// Así ambos servicios reciben TODOS los eventos sin competir por los mismos mensajes (lo que
-// ocurriría si ambos consumieran la misma cola con round-robin de AMQP).
+// Topology: publishes to a FANOUT exchange, with two bound durable queues:
+//  - config.ocppEventsQueue        -> consumed by ocpp-consumer (persistence/correlation).
+//  - config.ocppNotificationsQueue -> consumed by email-notifications (driver notifications).
+// This way both services receive ALL events without competing for the same messages (which
+// would happen if both consumed the same queue with AMQP round-robin).
 const amqp = require('amqplib');
 const config = require('./config');
 const logger = require('./logger');
@@ -17,9 +17,9 @@ async function getChannel() {
 
   channelPromise = (async () => {
     const conn = await amqp.connect(config.rabbitMqUrl);
-    conn.on('error', (err) => logger.error('Error en la conexión a RabbitMQ interno', { error: err.message }));
+    conn.on('error', (err) => logger.error('Error in internal RabbitMQ connection', { error: err.message }));
     conn.on('close', () => {
-      logger.warn('Conexión a RabbitMQ interno cerrada');
+      logger.warn('Internal RabbitMQ connection closed');
       channelPromise = null;
     });
     const channel = await conn.createConfirmChannel();
@@ -28,7 +28,7 @@ async function getChannel() {
     await channel.bindQueue(config.ocppEventsQueue, config.ocppEventsExchange, '');
     await channel.assertQueue(config.ocppNotificationsQueue, { durable: true });
     await channel.bindQueue(config.ocppNotificationsQueue, config.ocppEventsExchange, '');
-    logger.info('Conectado a RabbitMQ interno', {
+    logger.info('Connected to internal RabbitMQ', {
       exchange: config.ocppEventsExchange,
       queues: [config.ocppEventsQueue, config.ocppNotificationsQueue],
     });
@@ -43,7 +43,7 @@ async function getChannel() {
   }
 }
 
-// Devuelve true/false según si el reenvío a la cola interna tuvo éxito; nunca lanza.
+// Returns true/false depending on whether forwarding to the internal queue succeeded; never throws.
 async function forwardOcppEvent(event) {
   try {
     const channel = await getChannel();
@@ -56,7 +56,7 @@ async function forwardOcppEvent(event) {
     });
     return true;
   } catch (err) {
-    logger.error('No se pudo reenviar el evento OCPP a la cola interna', {
+    logger.error('Could not forward the OCPP event to the internal queue', {
       error: err.message,
       transactionId: event.transactionId,
     });

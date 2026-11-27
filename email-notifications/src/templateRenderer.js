@@ -1,7 +1,7 @@
-// Renderizador de plantillas: ÚNICA implementación de sustitución de variables, usada tanto para
-// la vista previa en el panel de administración como para el envío real. Variables soportadas:
-// {{connector_id}}, {{transaction_id}}, {{event_code}}, {{timestamp}}. Sustitución segura: el valor
-// se escapa como texto HTML antes de insertarse (nunca se interpreta como marcado ni se ejecuta).
+// Template renderer: SOLE implementation of variable substitution, used both for
+// the preview in the admin panel and for actual sending. Supported variables:
+// {{connector_id}}, {{transaction_id}}, {{event_code}}, {{timestamp}}. Safe substitution: the value
+// is escaped as HTML text before being inserted (never interpreted as markup nor executed).
 const ALLOWED_VARIABLES = ['connector_id', 'transaction_id', 'event_code', 'timestamp'];
 
 function escapeHtml(value) {
@@ -16,7 +16,7 @@ function escapeHtml(value) {
 function renderVariables(text, variables) {
   if (!text) return text;
   return String(text).replace(/\{\{\s*([a-zA-Z_]+)\s*\}\}/g, (match, name) => {
-    if (!ALLOWED_VARIABLES.includes(name)) return match; // variable desconocida: se deja tal cual
+    if (!ALLOWED_VARIABLES.includes(name)) return match; // unknown variable: left as-is
     return escapeHtml(variables[name]);
   });
 }

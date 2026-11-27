@@ -13,11 +13,17 @@ dist-ssr
 *.local
 .env
 
-# Secretos MQTT del sandbox EWH (mqtt-bridge) - nunca versionar
+# EWH sandbox MQTT secrets (mqtt-bridge) - never version these
 mqtt-bridge/secrets/*.txt
 
-# Secretos SMTP reales (email-notifications, Modo B local_real_smtp_test) - nunca versionar
+# Real SMTP secrets (email-notifications, Mode B local_real_smtp_test) - never version these
 email-notifications/secrets/*.txt
+
+# Internal development-only docs/notes (not part of the Jorit/EWH deliverable, see DEPLOYMENT.md)
+/docs/
+/README.md
+/arreglo_flujo.md
+/qr-codes.md
 
 # Editor directories and files
 .vscode/*

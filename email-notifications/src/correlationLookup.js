@@ -1,7 +1,7 @@
-// Reutiliza EXCLUSIVAMENTE la correlación conservadora ya existente (ocpp-consumer/src/correlation.js):
-// este módulo nunca inventa ni adivina asociaciones, solo lee el resultado ya calculado.
-// 'suggested' implica candidate_count = 1 (no ambiguo); 'ambiguous'/'none'/'unmatched' quedan
-// deliberadamente excluidos para no vincular un email a la transacción equivocada.
+// Reuses EXCLUSIVELY the existing conservative correlation (ocpp-consumer/src/correlation.js):
+// this module never invents or guesses associations, it only reads the already-computed result.
+// 'suggested' implies candidate_count = 1 (unambiguous); 'ambiguous'/'none'/'unmatched' are
+// deliberately excluded so as not to link an email to the wrong transaction.
 const pool = require('./db');
 
 async function findTrialSessionForTransaction(transactionId) {
@@ -23,7 +23,7 @@ async function findTransactionForTrialSession(trialSessionId) {
   return rows.length > 0 ? rows[0].transaction_id : null;
 }
 
-// Para resolver la condición de carrera "email registrado DESPUÉS del evento started real".
+// To resolve the race condition "email registered AFTER the real started event".
 async function wasAlreadyStarted(transactionId) {
   const [rows] = await pool.query(
     `SELECT start_time FROM charging_sessions WHERE transaction_id = ? AND start_time IS NOT NULL`,
@@ -32,8 +32,8 @@ async function wasAlreadyStarted(transactionId) {
   return rows.length > 0;
 }
 
-// Usado en el camino de "catch-up" (ver consumer.js): el evento OCPP original ya no está disponible
-// en ese momento, así que el número de conector se recupera del estado agregado ya persistido.
+// Used in the "catch-up" path (see consumer.js): the original OCPP event is no longer available
+// at that point, so the connector number is retrieved from the already-persisted aggregated state.
 async function getConnectorNumber(transactionId) {
   const [rows] = await pool.query('SELECT connector_number FROM charging_sessions WHERE transaction_id = ?', [
     String(transactionId),

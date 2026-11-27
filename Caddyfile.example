@@ -1,31 +1,31 @@
-# Plantilla de Caddyfile para HTTPS (FASE 5, petición Eduardo 25/11/2026). NO se activa por
-# defecto: requiere un dominio real apuntando al servidor y la variable PUBLIC_DOMAIN en tu .env.
+# HTTPS Caddyfile template (PHASE 5, Eduardo's request 2026-11-25). NOT enabled by
+# default: requires a real domain pointing to the server and the PUBLIC_DOMAIN variable in your .env.
 #
-# Uso:
-#   1. Copia este archivo a Caddyfile (sin .example) y sustituye {$PUBLIC_DOMAIN} si prefieres un
-#      valor fijo, o deja la variable y defínela en tu .env.
-#   2. Asegúrate de que el dominio resuelve por DNS a este servidor y que los puertos 80/443 están
-#      abiertos (80 es necesario para la validación HTTP-01 de Let's Encrypt).
+# Usage:
+#   1. Copy this file to Caddyfile (without .example) and replace {$PUBLIC_DOMAIN} if you prefer a
+#      fixed value, or leave the variable and define it in your .env.
+#   2. Make sure the domain resolves via DNS to this server and that ports 80/443 are
+#      open (80 is required for Let's Encrypt's HTTP-01 validation).
 #   3. docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
 #
-# Caddy gestiona el certificado TLS automáticamente (Let's Encrypt) mientras el dominio sea
-# alcanzable públicamente. NO genera certificados para dominios que no controles (nunca
-# "github.io" ni dominios ajenos): necesitas tu propio dominio autorizado.
+# Caddy manages the TLS certificate automatically (Let's Encrypt) as long as the domain is
+# publicly reachable. It does NOT generate certificates for domains you don't control (never
+# "github.io" or third-party domains): you need your own authorized domain.
 #
-# Si EWH ya tiene su propio reverse proxy (Nginx/Traefik/Caddy), esta plantilla puede adaptarse
-# fácilmente a ese formato, o puede omitirse por completo y dejar que la infraestructura de EWH
-# termine el TLS, reenviando en HTTP plano solo dentro de su red interna/privada.
+# If EWH already has its own reverse proxy (Nginx/Traefik/Caddy), this template can easily be
+# adapted to that format, or it can be skipped entirely, letting EWH's infrastructure
+# terminate TLS and forward plain HTTP only within their internal/private network.
 
 {$PUBLIC_DOMAIN} {
-	# Frontend (React/Vite) — todo lo que no sea /api va aquí.
+	# Frontend (React/Vite) — everything that isn't /api goes here.
 	reverse_proxy /* frontend:5173
 
-	# Backend API (incluye Integration Monitor y el resto de rutas /api/admin/*).
+	# Backend API (includes Integration Monitor and the rest of the /api/admin/* routes).
 	handle /api/* {
 		reverse_proxy backend:3001
 	}
 
-	# Cabeceras de seguridad básicas (TLS ya lo gestiona Caddy; esto refuerza el resto).
+	# Basic security headers (TLS is already handled by Caddy; this reinforces the rest).
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"

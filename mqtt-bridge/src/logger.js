@@ -1,4 +1,4 @@
-// Logger de líneas JSON. Nunca debe recibir contraseñas ni payloads completos.
+// JSON-lines logger. Must never receive passwords or full payloads.
 function write(level, message, meta) {
   const entry = { timestamp: new Date().toISOString(), level, message, ...(meta || {}) };
   console.log(JSON.stringify(entry));

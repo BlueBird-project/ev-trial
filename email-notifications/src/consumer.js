@@ -1,11 +1,11 @@
-// Orquestador de notificaciones: decide qué correo enviar (si procede) para cada evento OCPP,
-// manteniendo las direcciones de email EXCLUSIVAMENTE en contactStore (RAM). Nunca envía un correo
-// a una transacción sin una correlación no-ambigua (ver correlationLookup.js).
+// Notification orchestrator: decides which email to send (if any) for each OCPP event,
+// keeping email addresses EXCLUSIVELY in contactStore (RAM). Never sends an email
+// for a transaction without an unambiguous correlation (see correlationLookup.js).
 //
-// FASE 2 (petición Eduardo 25/11/2026): qué plantilla (si alguna) corresponde a cada evento ya NO
-// está hardcodeado aquí. Se resuelve dinámicamente contra email_event_mappings (templateStore.js).
-// Si no existe ninguna asociación ACTIVA para un evento, el evento se registra pero NO se envía
-// ningún correo (comportamiento intencional: una instalación nueva de EWH no tiene mapeos activos).
+// PHASE 2 (Eduardo's request 2026-11-25): which template (if any) corresponds to each event is NO
+// longer hardcoded here. It is resolved dynamically against email_event_mappings (templateStore.js).
+// If there is no ACTIVE mapping for an event, the event is logged but NO email is sent
+// (intentional behavior: a fresh EWH installation has no active mappings).
 const logger = require('./logger');
 const contactStore = require('./contactStore');
 const correlationLookup = require('./correlationLookup');
@@ -24,9 +24,9 @@ function buildVariables({ transactionId, connectorNumber, eventType, issueCode }
   };
 }
 
-// Busca la plantilla activa para el evento y, si existe, la envía. Devuelve true si hubo un
-// INTENTO real de envío (éxito o fallo SMTP, ya reflejado en outbox/recentLog), o false si no
-// había ninguna asociación activa (nada que enviar: comportamiento normal y esperado).
+// Looks up the active template for the event and, if one exists, sends it. Returns true if there
+// was a real send ATTEMPT (success or SMTP failure, already reflected in outbox/recentLog), or
+// false if there was no active mapping (nothing to send: normal, expected behavior).
 async function sendAndRecord({ transactionId, connectorNumber, notificationType, email, eventType, issueCode }) {
   const template = await templateStore.findActiveTemplateForEvent(eventType, issueCode);
   if (!template) {
@@ -55,7 +55,7 @@ async function sendAndRecord({ transactionId, connectorNumber, notificationType,
     });
     return true;
   } catch (err) {
-    logger.error('Fallo al enviar notificación', { transactionId, notificationType, error: err.message });
+    logger.error('Failed to send notification', { transactionId, notificationType, error: err.message });
     await outbox.recordOutcome(transactionId, notificationType, 'failed');
     recentLog.push({
       transactionId: String(transactionId),
@@ -64,7 +64,7 @@ async function sendAndRecord({ transactionId, connectorNumber, notificationType,
       ramCleared: false,
       issueCode: issueCode || null,
     });
-    return true; // hubo asociación/intento real (fallo de envío), distinto de "sin mapeo"
+    return true; // there was a real mapping/attempt (send failure), distinct from "no mapping"
   }
 }
 
@@ -72,9 +72,9 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Intenta resolver (y promover) la sesión activa para una transacción que aún no tiene contacto
-// asociado en RAM, usando la correlación conservadora ya existente. Nunca adivina.
-// Devuelve siempre { session, reason }: session es null si no se pudo resolver.
+// Attempts to resolve (and promote) the active session for a transaction that doesn't yet have a
+// contact associated in RAM, using the existing conservative correlation. Never guesses.
+// Always returns { session, reason }: session is null if it could not be resolved.
 async function resolveSession(transactionId) {
   const existing = contactStore.getActiveSession(transactionId);
   if (existing) return { session: existing, reason: null };
@@ -88,11 +88,11 @@ async function resolveSession(transactionId) {
   return { session: promoted, reason: null };
 }
 
-// mqtt-bridge reenvía el mismo evento a ocpp-consumer y a este servicio EN PARALELO (fanout, ver
-// rabbitListener.js): no hay garantía de que ocpp-consumer ya haya calculado y confirmado la
-// correlación (charging_session_links) en el instante en que este servicio procesa 'started'.
-// Reintento acotado (no indefinido) para no perder el welcome por esa condición de carrera, sin
-// bloquear el resto de mensajes de la cola más que unos pocos segundos como máximo.
+// mqtt-bridge forwards the same event to ocpp-consumer and to this service IN PARALLEL (fanout, see
+// rabbitListener.js): there is no guarantee that ocpp-consumer has already computed and confirmed
+// the correlation (charging_session_links) at the moment this service processes 'started'.
+// Bounded retry (not indefinite) so the welcome email isn't lost to that race condition, without
+// blocking the rest of the queue messages for more than a few seconds at most.
 const CORRELATION_RETRY_ATTEMPTS = 6;
 const CORRELATION_RETRY_DELAY_MS = 400;
 
@@ -116,8 +116,8 @@ async function handleStarted(event) {
   }
 
   if (session.sentWelcome) {
-    // Idempotente: ya enviado (retransmisión/duplicado). Se registra igualmente para que el
-    // evento no "desaparezca" del monitor solo porque no generó un correo nuevo.
+    // Idempotent: already sent (retransmission/duplicate). It is still logged so the
+    // event doesn't "disappear" from the monitor just because it didn't generate a new email.
     recentLog.push({
       transactionId: String(transactionId),
       notificationType: 'session_started',
@@ -150,7 +150,7 @@ async function handleIssue(event) {
       ramCleared: null,
       issueCode: issueCode || null,
     });
-    return; // sin contacto asociado: nada que notificar
+    return; // no contact associated: nothing to notify
   }
 
   if (session.issueCodesSent.has(issueCode)) {
@@ -161,7 +161,7 @@ async function handleIssue(event) {
       ramCleared: null,
       issueCode: issueCode || null,
     });
-    return; // evita duplicados por retransmisión del mismo evento (no bloquea OTROS códigos distintos)
+    return; // avoids duplicates from retransmission of the same event (does not block OTHER distinct codes)
   }
 
   const sent = await sendAndRecord({
@@ -185,7 +185,7 @@ async function handleStopped(event) {
       status: 'skipped_no_active_contact',
       ramCleared: null,
     });
-    return; // sin contacto asociado: nada que notificar ni limpiar
+    return; // no contact associated: nothing to notify or clear
   }
 
   if (session.sentFinished) {
@@ -195,7 +195,7 @@ async function handleStopped(event) {
       status: 'duplicate_ignored',
       ramCleared: null,
     });
-    return; // idempotente
+    return; // idempotent
   }
 
   await sendAndRecord({
@@ -205,8 +205,8 @@ async function handleStopped(event) {
     email: session.email,
     eventType: 'stopped',
   });
-  // Independientemente del resultado del envío (o de si había mapeo activo), la sesión se
-  // considera gestionada: se elimina del RAM (requisito obligatorio).
+  // Regardless of the send outcome (or whether there was an active mapping), the session is
+  // considered handled: it is removed from RAM (mandatory requirement).
   contactStore.markFinishedAndClear(transactionId);
 }
 
@@ -216,18 +216,18 @@ async function handleEvent(event) {
   if (event.eventType === 'stopped') return handleStopped(event);
 }
 
-// Llamado justo después de registrar un contacto nuevo (internalApi.js), para cubrir la condición
-// de carrera en la que el evento 'started' real ya llegó ANTES de que el conductor introdujera su
-// email. Sin esto, el welcome se perdería silenciosamente.
+// Called right after registering a new contact (internalApi.js), to cover the race condition
+// where the real 'started' event already arrived BEFORE the driver entered their
+// email. Without this, the welcome email would be silently lost.
 async function tryCatchUpAfterRegistration(trialSessionId) {
   const transactionId = await correlationLookup.findTransactionForTrialSession(trialSessionId);
-  if (!transactionId) return; // todavía no hay transacción vinculada: se resolverá cuando llegue 'started'
+  if (!transactionId) return; // no transaction linked yet: will be resolved when 'started' arrives
 
   const session = contactStore.promoteToActive(transactionId, trialSessionId);
   if (!session || session.sentWelcome) return;
 
   const alreadyStarted = await correlationLookup.wasAlreadyStarted(transactionId);
-  if (!alreadyStarted) return; // 'started' aún no ha llegado: el flujo normal del consumidor lo enviará
+  if (!alreadyStarted) return; // 'started' hasn't arrived yet: the normal consumer flow will send it
 
   const connectorNumber = await correlationLookup.getConnectorNumber(transactionId);
   const sent = await sendAndRecord({
@@ -240,11 +240,11 @@ async function tryCatchUpAfterRegistration(trialSessionId) {
   if (sent) contactStore.markWelcomeSent(transactionId);
 }
 
-// Reconciliación administrativa (PRIORIDAD 1): invocada DESPUÉS de que un operador confirma
-// manualmente una correlación 'ambiguous'/'suggested' -> 'confirmed' desde Integration Monitor
-// (nunca automática). Reevalúa si el Welcome pendiente puede enviarse ahora, sin duplicar y sin
-// crear ninguna transacción OCPP nueva: solo reutiliza la correlación ya confirmada.
-// Devuelve un status legible para la UI, nunca la dirección de email.
+// Administrative reconciliation (PRIORITY 1): invoked AFTER an operator manually confirms
+// an 'ambiguous'/'suggested' -> 'confirmed' correlation from Integration Monitor
+// (never automatic). Re-evaluates whether the pending Welcome email can now be sent, without
+// duplicating and without creating any new OCPP transaction: it only reuses the already-confirmed
+// correlation. Returns a UI-readable status, never the email address.
 async function reconcileTransaction(transactionId) {
   const existing = contactStore.getActiveSession(transactionId);
   if (existing && existing.sentWelcome) return { status: 'already_sent' };

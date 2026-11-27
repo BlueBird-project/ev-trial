@@ -1,6 +1,6 @@
 const pool = require('../db');
 
-// Garantiza: un único payload por transacción (nunca se sobrescribe con uno distinto = "contradictorio").
+// Guarantees: a single payload per transaction (never overwritten with a different one = "contradictory").
 async function enqueueUserEvent({ transactionId, connectorSessionId, payload }) {
   const payloadJson = JSON.stringify(payload);
   const [rows] = await pool.query('SELECT payload, status FROM user_events_outbox WHERE transaction_id = ?', [
