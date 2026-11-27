@@ -21,7 +21,6 @@ email-notifications/secrets/*.txt
 
 # Internal development-only docs/notes (not part of the Jorit/EWH deliverable, see DEPLOYMENT.md)
 /docs/
-/README.md
 /arreglo_flujo.md
 /qr-codes.md
 
