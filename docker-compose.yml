@@ -189,9 +189,15 @@ services:
       # current 'plb' site and the upcoming 'ewh' site (and any future site) are received without
       # needing a config change or restart when EWH adds a new site.
       MQTT_TOPIC_SUBSCRIBE: bluebird/+/charging_sessions/ocpp_manager/+
+      # If EWH's ACL for `ui` does not allow the `+` site wildcard, list one topic per site instead:
+      # bluebird/plb/charging_sessions/ocpp_manager/+,bluebird/ewh/charging_sessions/ocpp_manager/+
       MQTT_QOS: 1
       MQTT_MIN_TLS_VERSION: TLSv1.2
       MQTT_HEALTH_FILE: /tmp/mqtt-bridge-healthy
+      # Single MQTT connection (Jorit, 2026-12-11): this same `ui` connection also publishes the
+      # confirmed user_events handed over by ocpp-consumer. Off unless enabled in .env.
+      USER_EVENTS_REAL_PUBLISH_ENABLED: ${USER_EVENTS_REAL_PUBLISH_ENABLED:-false}
+      INTERNAL_SERVICE_TOKEN_FILE: /run/secrets/internal_service_token
       RABBITMQ_USER: appuser
       RABBITMQ_PASSWORD_FILE: /run/secrets/rabbitmq_password
       RABBITMQ_HOST: rabbitmq
@@ -204,6 +210,7 @@ services:
     secrets:
       - mqtt_sandbox_password
       - rabbitmq_password
+      - internal_service_token
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -231,12 +238,11 @@ services:
       USER_EVENTS_MQTT_URL: mqtt://mosquitto-local:1883
       # Phase 1 (2026-12-09, Jorit): AUTOMATIC publication of confirmed user_events to the REAL EWH
       # broker. Disabled by default — do not publish to EWH's real broker without explicit approval.
-      # The same MQTT secret as mqtt-bridge is reused (same EWH account/user 'ui'), mounted below.
-      USER_EVENTS_REAL_PUBLISH_ENABLED: "false"
-      USER_EVENTS_MQTT_HOST: sndbx.ewhindelang.de
-      USER_EVENTS_MQTT_PORT: 8883
-      USER_EVENTS_MQTT_USERNAME: ui
-      USER_EVENTS_MQTT_PASSWORD_FILE: /run/secrets/mqtt_sandbox_password
+      # One MQTT connection for everything (Jorit, 2026-12-11): this service has NO broker credentials;
+      # it hands events to mqtt-bridge, which publishes them as `ui`. Enable with the same .env switch.
+      USER_EVENTS_REAL_PUBLISH_ENABLED: ${USER_EVENTS_REAL_PUBLISH_ENABLED:-false}
+      MQTT_BRIDGE_PUBLISH_URL: http://mqtt-bridge:8081/internal/publish-user-event
+      INTERNAL_SERVICE_TOKEN_FILE: /run/secrets/internal_service_token
       USER_EVENTS_REAL_PUBLISH_INTERVAL_MS: 10000
       # Phase 6 (notifications, PREVIOUS module): dry-run, never connects to ocpp-consumer.js (code
       # dead since the 2026-11-23 meeting). Superseded by the email-notifications service
@@ -255,7 +261,7 @@ services:
       DEMO_CONTROLS_ENABLED: "false"
       DEMO_MQTT_URL: mqtt://mosquitto-local:1883
     secrets:
-      - mqtt_sandbox_password
+      - internal_service_token
       - db_root_password
       - rabbitmq_password
     depends_on:

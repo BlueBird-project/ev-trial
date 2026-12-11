@@ -91,6 +91,8 @@ function validatePublicBaseUrl(input: unknown): { ok: true; normalized: string }
 }
 
 const HASH_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+// Manually entered identifiers: URL-safe, 6-32 chars (column is VARCHAR(32)), compatible with /bluebird/:hash.
+const PUBLIC_HASH_REGEX = /^[a-z0-9][a-z0-9-]{4,30}[a-z0-9]$/;
 const HASH_LENGTH = 10;
 
 // Cryptographically secure generation (crypto.randomBytes), not deterministic, not derived from
@@ -645,6 +647,47 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
       res.json({ publicHash: hash, publicUrl: await publicUrlFor(pool, hash) });
     } catch (error) {
       console.error('Error regenerating identifier:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Manual public identifier (Jorit, 2026-12-11): lets EWH print QR codes first and assign that
+  // identifier to a charger later. Same URL-safe format as generated ones; must be unique.
+  router.put('/api/admin/chargers/:id/public-hash', requireAdminToken, async (req: Request, res: Response) => {
+    try {
+      const raw = typeof req.body?.publicHash === 'string' ? req.body.publicHash.trim().toLowerCase() : '';
+      if (!PUBLIC_HASH_REGEX.test(raw)) {
+        res.status(400).json({
+          error: 'Public identifier must be 6-32 characters: lowercase letters, digits and hyphens, starting and ending with a letter or digit.',
+        });
+        return;
+      }
+      if (req.body?.confirmInvalidatePrintedQr !== true) {
+        res.status(400).json({ error: 'Explicit confirmation is required: previously printed QR codes will stop working.' });
+        return;
+      }
+      const [existing]: any = await pool.query('SELECT public_hash FROM chargers WHERE id = ?', [req.params.id]);
+      if (existing.length === 0) {
+        res.status(404).json({ error: 'Charger not found.' });
+        return;
+      }
+      if (existing[0].public_hash === raw) {
+        res.json({ publicHash: raw, publicUrl: await publicUrlFor(pool, raw), unchanged: true });
+        return;
+      }
+      const [taken]: any = await pool.query('SELECT 1 FROM chargers WHERE public_hash = ? AND id <> ? LIMIT 1', [raw, req.params.id]);
+      if (taken.length > 0) {
+        res.status(409).json({ error: 'This public identifier is already assigned to another charger (including archived ones).' });
+        return;
+      }
+      await pool.query('UPDATE chargers SET public_hash = ? WHERE id = ?', [raw, req.params.id]);
+      res.json({ publicHash: raw, publicUrl: await publicUrlFor(pool, raw) });
+    } catch (error: any) {
+      if (error?.code === 'ER_DUP_ENTRY') {
+        res.status(409).json({ error: 'This public identifier is already assigned to another charger (including archived ones).' });
+        return;
+      }
+      console.error('Error updating public identifier:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });

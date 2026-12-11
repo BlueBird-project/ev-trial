@@ -40,7 +40,15 @@ const config = {
   protocolVersion: Number(process.env.MQTT_PROTOCOL_VERSION || 4), // 4 = MQTT 3.1.1
   username: process.env.MQTT_USERNAME !== undefined ? process.env.MQTT_USERNAME : 'ui',
   password: readSecret(process.env.MQTT_PASSWORD, process.env.MQTT_PASSWORD_FILE),
-  topicSubscribe: process.env.MQTT_TOPIC_SUBSCRIBE || 'bluebird/+/charging_sessions/ocpp_manager/+',
+  // Comma-separated list allowed (e.g. one topic per configured site) in case the broker ACL for `ui`
+  // does not permit the `+` site wildcard.
+  topicSubscribe: (process.env.MQTT_TOPIC_SUBSCRIBE || 'bluebird/+/charging_sessions/ocpp_manager/+')
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean),
+  // Single-connection design (Jorit, 2026-12-11): user_events are published on THIS connection, as `ui`.
+  userEventsPublishEnabled: process.env.USER_EVENTS_REAL_PUBLISH_ENABLED === 'true',
+  internalServiceToken: readSecret(process.env.INTERNAL_SERVICE_TOKEN, process.env.INTERNAL_SERVICE_TOKEN_FILE),
   qos: Number(process.env.MQTT_QOS || 1),
   clientIdPrefix: process.env.MQTT_CLIENT_ID_PREFIX || 'bluebird-mqtt-bridge',
   minTlsVersion: process.env.MQTT_MIN_TLS_VERSION || 'TLSv1.2',

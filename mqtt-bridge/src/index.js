@@ -20,7 +20,7 @@ logger.info('Starting mqtt-bridge (phase 1 - read-only)', {
 });
 
 const client = createMqttBridgeClient();
-const statusServer = createStatusServer();
+const statusServer = createStatusServer(client);
 
 function shutdown(signal) {
   logger.info('Shutting down mqtt-bridge', { signal });

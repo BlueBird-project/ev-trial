@@ -197,13 +197,24 @@ association is created and the event is left for manual review.
 
 ## 12. Real publication of `user_events` to EWH
 
-The `ocpp-consumer` service can publish confirmed `user_events` automatically to EWH's real MQTT
-broker (the same sandbox used for reading OCPP events), using the EWH secret from section 4. This
-is controlled by `USER_EVENTS_REAL_PUBLISH_ENABLED` in `docker-compose.yml` (backend/ocpp-consumer
-service) and is **disabled by default**. Do not enable it without explicit confirmation from
-Jorit/EWH that the sandbox (or production) broker is ready to receive these messages — once
-enabled, every manually-confirmed correlation is published automatically, with no further
-confirmation step.
+**One instance, one MQTT connection for all sites** (Jorit, 2026-12-11): a single deployment (one
+domain, one admin area) serves every site (`plb`, `ewh`, …). `mqtt-bridge` is the **only** service
+that connects to EWH's broker, with a single connection authenticated as `ui`. On that connection it
+subscribes to `bluebird/+/charging_sessions/ocpp_manager/+` (every site) and publishes the confirmed
+`user_events` to `bluebird/<site>/user_events/ui/<site>_cs_c<n>_ui_event` (QoS 1). `ocpp-consumer`
+keeps the outbox and retries, but holds no broker credentials. It hands each event to
+`mqtt-bridge` over the internal Docker network, authenticated with `INTERNAL_SERVICE_TOKEN`.
+
+Publication is **disabled by default**. Enable it with a single switch in `.env`:
+`USER_EVENTS_REAL_PUBLISH_ENABLED=true` (read by both `mqtt-bridge` and `ocpp-consumer`). Do not
+enable it without explicit confirmation from Jorit/EWH that the sandbox (or production) broker is
+ready to receive these messages — once enabled, every manually-confirmed correlation is published
+automatically, with no further confirmation step.
+
+**Depends on EWH (broker ACLs for `ui`):** subscribe on `bluebird/+/charging_sessions/ocpp_manager/+`
+and publish on `bluebird/+/user_events/ui/+`. If the ACL does not allow the `+` site wildcard, set
+`MQTT_TOPIC_SUBSCRIBE` (mqtt-bridge) to a comma-separated list with one topic per configured site,
+e.g. `bluebird/plb/charging_sessions/ocpp_manager/+,bluebird/ewh/charging_sessions/ocpp_manager/+`.
 
 ## 12. Email notifications to drivers
 

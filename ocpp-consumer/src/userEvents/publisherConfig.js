@@ -27,15 +27,8 @@ module.exports = {
   // this process ever opens a connection to EWH's real broker, per "do not publish test messages to
   // EWH's real broker without explicit approval".
   realPublishEnabled: process.env.USER_EVENTS_REAL_PUBLISH_ENABLED === 'true',
-  realBroker: {
-    host: process.env.USER_EVENTS_MQTT_HOST || SANDBOX_HOST,
-    port: Number(process.env.USER_EVENTS_MQTT_PORT || 8883),
-    protocolVersion: 4,
-    username: process.env.USER_EVENTS_MQTT_USERNAME || 'ui',
-    password: readSecret(process.env.USER_EVENTS_MQTT_PASSWORD, process.env.USER_EVENTS_MQTT_PASSWORD_FILE),
-    minTlsVersion: process.env.USER_EVENTS_MQTT_MIN_TLS_VERSION || 'TLSv1.2',
-  },
+  // Single MQTT connection: events are handed to mqtt-bridge, which publishes them as `ui`.
+  bridgePublishUrl: process.env.MQTT_BRIDGE_PUBLISH_URL || 'http://mqtt-bridge:8081/internal/publish-user-event',
+  internalServiceToken: readSecret(process.env.INTERNAL_SERVICE_TOKEN, process.env.INTERNAL_SERVICE_TOKEN_FILE),
   realPublishIntervalMs: Number(process.env.USER_EVENTS_REAL_PUBLISH_INTERVAL_MS || 10000),
-  realPublishInitialReconnectMs: Number(process.env.USER_EVENTS_REAL_RECONNECT_MS || 1000),
-  realPublishMaxReconnectMs: Number(process.env.USER_EVENTS_REAL_MAX_RECONNECT_MS || 30000),
 };

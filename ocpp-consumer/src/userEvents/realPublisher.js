@@ -13,16 +13,16 @@
 //    transaction_id, enforced by enqueueUserEvent in outbox.js); re-publishing the same row after a
 //    reconnect is idempotent at EWH's side because the payload is byte-for-byte identical (QoS 1,
 //    not QoS 2, so at-least-once delivery is accepted here deliberately).
-const mqtt = require('mqtt');
+//  - Single MQTT connection (Jorit, 2026-12-11): this service holds NO broker credentials and opens
+//    NO MQTT connection; it hands each event to mqtt-bridge, which publishes it on its one `ui`
+//    connection (the same one that subscribes to all sites' charging_sessions).
+const http = require('http');
 const logger = require('../logger');
 const config = require('./publisherConfig');
 const { topicForUserEvent } = require('./builder');
 const { validateUserEvent, SESSION_ID_REGEX } = require('./schema');
 const { getDeliverableUserEvents, markDelivery } = require('./outbox');
 
-let client = null;
-let connected = false;
-let reconnectDelay = config.realPublishInitialReconnectMs;
 let sweepTimer = null;
 let sweeping = false;
 
@@ -32,90 +32,82 @@ function siteAndConnectorFromId(id) {
   return { site: match[1], connectorNumber: Number(match[2]) };
 }
 
-function connect() {
-  if (client) return;
-  logger.info('Connecting to the REAL EWH broker to publish user_events', {
-    host: config.realBroker.host,
-    port: config.realBroker.port,
-  });
-
-  client = mqtt.connect({
-    host: config.realBroker.host,
-    port: config.realBroker.port,
-    protocol: 'mqtts',
-    protocolVersion: config.realBroker.protocolVersion,
-    username: config.realBroker.username,
-    password: config.realBroker.password,
-    clientId: 'bluebird-ocpp-consumer-user-events',
-    clean: true,
-    keepalive: 60,
-    connectTimeout: 15000,
-    rejectUnauthorized: true,
-    minVersion: config.realBroker.minTlsVersion,
-    reconnectPeriod: 0, // manual backoff below, consistent with mqtt-bridge's pattern
-  });
-
-  client.on('connect', () => {
-    connected = true;
-    reconnectDelay = config.realPublishInitialReconnectMs;
-    logger.info('Connected to the REAL EWH broker for user_events publication');
-    sweepOutbox();
-  });
-
-  client.on('error', (err) => {
-    logger.error('Error in the real user_events MQTT client', { error: err.message });
-  });
-
-  client.on('close', () => {
-    if (connected) logger.warn('Connection to the real EWH broker (user_events) closed; retrying', { delayMs: reconnectDelay });
-    connected = false;
-    client = null;
-    setTimeout(connect, reconnectDelay);
-    reconnectDelay = Math.min(reconnectDelay * 2, config.realPublishMaxReconnectMs);
+// POSTs { topic, payload } to mqtt-bridge; resolves { ok, status, error }.
+function publishViaBridge(topic, payload) {
+  return new Promise((resolve) => {
+    const data = Buffer.from(JSON.stringify({ topic, payload }));
+    const url = new URL(config.bridgePublishUrl);
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: url.pathname,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': data.length,
+          'X-Internal-Token': config.internalServiceToken || '',
+        },
+        timeout: 20000,
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (chunk) => (raw += chunk));
+        res.on('end', () => {
+          let body = null;
+          try {
+            body = JSON.parse(raw);
+          } catch {
+            body = null;
+          }
+          resolve({ ok: res.statusCode === 200, status: res.statusCode, error: body?.error });
+        });
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', (err) => resolve({ ok: false, status: 0, error: err.message }));
+    req.end(data);
   });
 }
 
-function publishOne(row) {
-  return new Promise((resolve) => {
-    const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
-    const validation = validateUserEvent(payload);
-    if (!validation.valid) {
-      logger.error('Stored payload invalid; not publishing to the real broker', { id: row.id, reason: validation.reason });
-      markDelivery(row.id, 'failed').finally(resolve);
-      return;
-    }
+async function publishOne(row) {
+  const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
+  const validation = validateUserEvent(payload);
+  if (!validation.valid) {
+    logger.error('Stored payload invalid; not publishing', { id: row.id, reason: validation.reason });
+    await markDelivery(row.id, 'failed');
+    return;
+  }
 
-    const identity = siteAndConnectorFromId(payload.id);
-    if (!identity) {
-      logger.error('Could not derive site/connector from payload id; not publishing', { id: row.id, payloadId: payload.id });
-      markDelivery(row.id, 'failed').finally(resolve);
-      return;
-    }
+  const identity = siteAndConnectorFromId(payload.id);
+  if (!identity) {
+    logger.error('Could not derive site/connector from payload id; not publishing', { id: row.id, payloadId: payload.id });
+    await markDelivery(row.id, 'failed');
+    return;
+  }
 
-    const topic = topicForUserEvent(identity.site, identity.connectorNumber);
-    client.publish(topic, JSON.stringify(payload), { qos: 1 }, async (err) => {
-      if (err) {
-        logger.error('Failed to publish user_event to the real EWH broker; will retry on next sweep', {
-          id: row.id,
-          transactionId: row.transaction_id,
-          error: err.message,
-        });
-        await markDelivery(row.id, 'failed');
-      } else {
-        logger.info('user_event published to the REAL EWH broker', {
-          id: row.id,
-          topic,
-          transactionId: row.transaction_id,
-        });
-        await markDelivery(row.id, 'published_sandbox');
-      }
-      resolve();
+  const topic = topicForUserEvent(identity.site, identity.connectorNumber);
+  const result = await publishViaBridge(topic, payload);
+  if (!result.ok) {
+    logger.error('Failed to publish user_event via mqtt-bridge; will retry on next sweep', {
+      id: row.id,
+      transactionId: row.transaction_id,
+      status: result.status,
+      error: result.error,
     });
+    await markDelivery(row.id, 'failed');
+    return;
+  }
+  logger.info('user_event published via mqtt-bridge (shared `ui` connection)', {
+    id: row.id,
+    topic,
+    transactionId: row.transaction_id,
   });
+  await markDelivery(row.id, 'published_sandbox');
 }
 
 async function sweepOutbox() {
-  if (!config.realPublishEnabled || !connected || sweeping) return;
+  if (!config.realPublishEnabled || sweeping) return;
   sweeping = true;
   try {
     const pending = await getDeliverableUserEvents();
@@ -142,16 +134,17 @@ async function triggerPublishAfterConfirm() {
   }
 }
 
-// Starts the background connection + periodic sweep. Safe to call unconditionally at service
-// startup: it is a no-op unless USER_EVENTS_REAL_PUBLISH_ENABLED=true.
+// Starts the periodic outbox sweep. Safe to call unconditionally at service startup: it is a no-op
+// unless USER_EVENTS_REAL_PUBLISH_ENABLED=true.
 function startRealPublisher() {
   if (!config.realPublishEnabled) {
     logger.info('Automatic real user_events publication is disabled (USER_EVENTS_REAL_PUBLISH_ENABLED != "true")');
     return;
   }
-  connect();
+  logger.info('user_events publication enabled via mqtt-bridge (single shared MQTT connection)', { url: config.bridgePublishUrl });
   if (sweepTimer) clearInterval(sweepTimer);
   sweepTimer = setInterval(sweepOutbox, config.realPublishIntervalMs);
+  sweepOutbox();
 }
 
 module.exports = { startRealPublisher, triggerPublishAfterConfirm };

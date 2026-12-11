@@ -64,6 +64,9 @@ export default function ChargerManagementPage() {
   const [editOcppId, setEditOcppId] = useState('');
   const [editConnectors, setEditConnectors] = useState<ConnectorRow[]>([]);
   const [regenConfirm, setRegenConfirm] = useState(false);
+  const [hashEditing, setHashEditing] = useState(false);
+  const [hashDraft, setHashDraft] = useState('');
+  const [hashConfirm, setHashConfirm] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const [connectorUsage, setConnectorUsage] = useState<ConnectorUsageEntry[]>([]);
@@ -113,6 +116,8 @@ export default function ChargerManagementPage() {
       setEditOcppId(selected.ocppChargePointLabel || '');
       setEditConnectors(selected.connectors.map((c) => ({ ...c })));
       setRegenConfirm(false);
+      setHashEditing(false);
+      setHashConfirm(false);
       setCopied(false);
     }
   }, [selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -192,6 +197,27 @@ export default function ChargerManagementPage() {
       setRegenConfirm(false);
       await loadAll();
     } catch (err: any) {
+      setMessage(`Error: ${err?.response?.data?.error || err.message}`);
+    }
+  }
+
+  async function handleSavePublicHash() {
+    if (!selected) return;
+    try {
+      const res = await adminApi.put(`/admin/chargers/${selected.id}/public-hash`, {
+        publicHash: hashDraft.trim().toLowerCase(),
+        confirmInvalidatePrintedQr: true,
+      });
+      setMessage(
+        res.data.unchanged
+          ? 'Public identifier unchanged.'
+          : `Public identifier set to ${res.data.publicHash}. QR codes printed with the previous identifier will no longer work.`
+      );
+      setHashEditing(false);
+      setHashConfirm(false);
+      await loadAll();
+    } catch (err: any) {
+      setHashConfirm(false);
       setMessage(`Error: ${err?.response?.data?.error || err.message}`);
     }
   }
@@ -580,7 +606,64 @@ export default function ChargerManagementPage() {
                     <div className="space-y-3">
                       <div>
                         <label className="text-xs font-semibold text-gray-500 uppercase">Public identifier</label>
-                        <p className="font-mono text-sm mt-1">{selected.publicHash}</p>
+                        {!hashEditing ? (
+                          <div className="flex items-center gap-2 mt-1">
+                            <p className="font-mono text-sm">{selected.publicHash}</p>
+                            <button
+                              onClick={() => {
+                                setHashDraft(selected.publicHash);
+                                setHashConfirm(false);
+                                setHashEditing(true);
+                              }}
+                              className="text-xs text-indigo-600 font-semibold"
+                            >
+                              Edit
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="mt-1 space-y-2">
+                            <input
+                              value={hashDraft}
+                              onChange={(e) => {
+                                setHashDraft(e.target.value);
+                                setHashConfirm(false);
+                              }}
+                              placeholder="e.g. plb-c5-parking"
+                              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono"
+                            />
+                            <p className="text-xs text-gray-500">6-32 characters: lowercase letters, digits and hyphens. Must be unique.</p>
+                            {!hashConfirm ? (
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={() => setHashConfirm(true)}
+                                  disabled={!hashDraft.trim() || hashDraft.trim().toLowerCase() === selected.publicHash}
+                                  className="px-3 py-1 bg-indigo-600 text-white rounded text-xs font-semibold hover:bg-indigo-700 disabled:opacity-40"
+                                >
+                                  Save identifier…
+                                </button>
+                                <button onClick={() => setHashEditing(false)} className="px-3 py-1 bg-gray-200 text-gray-700 rounded text-xs font-semibold">
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 text-xs text-amber-800">
+                                <p className="mb-2">
+                                  Changing the identifier changes this charger's public URL and QR code. Any QR codes already printed with{' '}
+                                  <span className="font-mono">{selected.publicHash}</span> will stop working. QR codes printed for{' '}
+                                  <span className="font-mono">{hashDraft.trim().toLowerCase()}</span> will start working for this charger.
+                                </p>
+                                <div className="flex gap-2">
+                                  <button onClick={handleSavePublicHash} className="px-3 py-1 bg-amber-600 text-white rounded font-semibold hover:bg-amber-700">
+                                    Confirm change
+                                  </button>
+                                  <button onClick={() => setHashConfirm(false)} className="px-3 py-1 bg-gray-200 text-gray-700 rounded font-semibold">
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                       <div>
                         <label className="text-xs font-semibold text-gray-500 uppercase">Public URL</label>
@@ -597,7 +680,7 @@ export default function ChargerManagementPage() {
                           {/* Cache-busting query param keyed on the current base URL: guarantees the preview always
                               reflects the latest Public Base URL immediately after it changes. */}
                           <img
-                            src={`${API_URL}/admin/chargers/${selected.id}/qr.png?v=${encodeURIComponent(publicBaseUrl)}`}
+                            src={`${API_URL}/admin/chargers/${selected.id}/qr.png?v=${encodeURIComponent(publicBaseUrl + '|' + selected.publicHash)}`}
                             alt="QR"
                             width={160}
                             height={160}
@@ -605,14 +688,14 @@ export default function ChargerManagementPage() {
                         </div>
                         <div className="flex gap-2 mt-2">
                           <a
-                            href={`${API_URL}/admin/chargers/${selected.id}/qr.png?v=${encodeURIComponent(publicBaseUrl)}`}
+                            href={`${API_URL}/admin/chargers/${selected.id}/qr.png?v=${encodeURIComponent(publicBaseUrl + '|' + selected.publicHash)}`}
                             download={`${selected.publicHash}.png`}
                             className="px-3 py-1 bg-slate-700 text-white rounded text-xs font-semibold hover:bg-slate-800"
                           >
                             ⬇ Download PNG
                           </a>
                           <a
-                            href={`${API_URL}/admin/chargers/${selected.id}/qr.svg?v=${encodeURIComponent(publicBaseUrl)}`}
+                            href={`${API_URL}/admin/chargers/${selected.id}/qr.svg?v=${encodeURIComponent(publicBaseUrl + '|' + selected.publicHash)}`}
                             download={`${selected.publicHash}.svg`}
                             className="px-3 py-1 bg-slate-700 text-white rounded text-xs font-semibold hover:bg-slate-800"
                           >
