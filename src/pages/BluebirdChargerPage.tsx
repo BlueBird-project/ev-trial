@@ -21,6 +21,7 @@ interface ConnectorOption {
 interface ChargerPublicInfo {
   chargerName: string;
   hotelName: string;
+  site: string;
   connectors: ConnectorOption[];
 }
 
@@ -41,7 +42,7 @@ export default function BluebirdChargerPage() {
         // If there's only one active connector, continue automatically (same behaviour as
         // scanning a classic charger-N QR code: no extra steps for the driver).
         if (res.data.connectors.length === 1) {
-          startSession(res.data.connectors[0].connectorNumber);
+          startSession(res.data.connectors[0].connectorNumber, res.data);
         }
       } catch (err: any) {
         if (cancelled) return;
@@ -60,11 +61,15 @@ export default function BluebirdChargerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chargerHash]);
 
-  function startSession(connectorNumber: number) {
+  // `charger` is passed explicitly: on auto-start, `info` state has not been committed yet.
+  function startSession(connectorNumber: number, charger: ChargerPublicInfo | null = info) {
     // Same keys as QRHandler.tsx: the rest of the flow (GeneralInformationPage, PaymentPage, etc.)
     // reads them as-is, with no need to know this came from a hash instead of charger-N.
     sessionStorage.setItem('chargePointId', String(chargerHash));
     sessionStorage.setItem('chargerNumber', String(connectorNumber));
+    sessionStorage.setItem('site', charger?.site || 'plb');
+    if (charger?.hotelName) sessionStorage.setItem('hotelName', charger.hotelName);
+    else sessionStorage.removeItem('hotelName');
     sessionStorage.setItem('qrScannedAt', new Date().toISOString());
     navigate('/');
   }

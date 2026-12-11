@@ -107,7 +107,20 @@ ev-trial-demo/
 
 ## Environment Variables
 
-Defined in `docker-compose.yml` — no `.env` file needed for local development:
+Defined in `docker-compose.yml` — no `.env` file needed for local development, **except for the
+secret files below** (needed even locally, since the base `docker-compose.yml` now uses Docker
+Secrets instead of plaintext passwords/tokens):
+
+```bash
+mkdir -p backend/secrets
+# Any value works for local development — these just need to exist. Generate random ones, e.g.:
+for f in db_root_password rabbitmq_password admin_api_token internal_service_token admin_bootstrap_password; do
+  openssl rand -hex 24 > backend/secrets/$f.txt
+done
+```
+
+(See `backend/secrets/*.txt.example` for the expected format of each. These files are gitignored
+and must be (re)created on every machine/checkout — they are never committed.)
 
 | Variable | Service | Default |
 |----------|---------|---------|
@@ -115,9 +128,10 @@ Defined in `docker-compose.yml` — no `.env` file needed for local development:
 | `VITE_API_PROXY_TARGET` | frontend | `http://backend:3001` |
 | `DB_HOST` | backend | `db` |
 | `DB_USER` | backend | `root` |
-| `DB_PASSWORD` | backend | `rootpassword123` |
+| `DB_PASSWORD_FILE` | backend | `/run/secrets/db_root_password` (Docker secret, see above) |
 | `DB_NAME` | backend | `ev_trial_demo` |
-| `RABBITMQ_URL` | backend/consumer | `amqp://guest:guest@rabbitmq:5672` |
+| `RABBITMQ_USER` / `RABBITMQ_PASSWORD_FILE` | backend/consumer/ocpp-consumer/email-notifications/mqtt-bridge | `appuser` / `/run/secrets/rabbitmq_password` (our own internal broker, never EWH's) |
+| `ADMIN_BOOTSTRAP_USERNAME` / `ADMIN_BOOTSTRAP_PASSWORD_FILE` | backend | `admin` / `/run/secrets/admin_bootstrap_password` — creates the first admin account the first time `admin_users` is empty; never overwrites an existing one |
 | `PUBLIC_BASE_URL` | backend | `http://localhost:5173` — **fallback default only**. The actual value used to build Charger Management QR codes/public links is stored in MySQL (`app_settings` table) and is editable live from the admin panel (Charger Management page) without restarting anything; this env var is only used the very first time, to seed that setting. See below. |
 
 ## Common Commands
@@ -138,8 +152,8 @@ docker compose down
 # Stop and remove volumes (resets database)
 docker compose down -v
 
-# Access MySQL shell
-docker exec -it ev_trial_mysql mysql -uroot -prootpassword123 ev_trial_demo
+# Access MySQL shell (password is in backend/secrets/db_root_password.txt)
+docker exec -it ev_trial_mysql mysql -uroot -p$(cat backend/secrets/db_root_password.txt) ev_trial_demo
 ```
 
 ## Local Development (without Docker)
@@ -297,10 +311,10 @@ This repo also includes the integration with EWH's OCPP Manager sandbox (`mqtt-b
 ### How to demo this to Eduardo in 5 minutes
 
 1. `docker compose -f docker-compose.yml -f docker-compose.mqtt-local.yml up -d` (first run builds everything, ~2–3 min; afterwards it's seconds).
-2. Open the Integration Monitor: **http://localhost:5173/admin/integration-monitor** — it connects automatically, no token needed. Confirm the banner says **🟢 LOCAL DEMO**.
+2. Open the Integration Monitor: **http://localhost:5173/admin/integration-monitor** and sign in with username `admin` and the password in `backend/secrets/admin_bootstrap_password.txt`. Confirm the banner says **🟢 LOCAL DEMO**.
 3. Open **🔗 Event Mappings** (top nav) and click **"🌱 Seed demo mapping (local only)"** once. This activates `started → Welcome (demo)` and `stopped → Finished (demo)`. Without this step **no automatic email is sent** — a fresh install always ships with zero active mappings by design (see "Admin panel: templates, event mappings, manual sending, SMTP settings" below).
-4. Back in Integration Monitor, click **"📋 Create demo survey (C1)"** → complete the survey → on the Payment page, enter a test email and check the consent box → confirm payment.
-5. Select connector **C1** and click **▶ Simulate started**. A "Welcome" email appears within ~2 seconds (if the correlation is `ambiguous`, click **Resolve** next to the entry and pick the matching survey — this only happens when several demo surveys were created close together).
+4. Click **"📋 Create demo survey (C1)"** in the Integration Monitor header (it opens **http://localhost:5173/qr/charger-1**; any charger's public URL from **Charger Management** also works) → complete the survey (or use "Go directly to payment") → on the Payment page, enter a test email and check the consent box → confirm payment.
+5. Back in Integration Monitor, within 5 minutes, select site **plb** and connector **C1** and click **▶ Simulate started**. A "Welcome" email appears within ~2 seconds, and the survey appears as `suggested` in **Survey ↔ charging session correlations**. Click **Review & confirm**, enter your name and confirm: only then is the `user_event` added to the outbox.
 6. Open Mailpit: **http://localhost:8025** and show the email (bilingual DE/EN, HTML, variables substituted).
 7. Click **⚠ Simulate issue** (test code already filled in) → with no `issue` mapping active, this is correctly skipped (`no_active_mapping`) — point this out as the safety behaviour. Click **■ Simulate stopped** → a "Charging finished" email appears and the contact is cleared from RAM (`Active` counter drops to 0 in the status card).
 8. Point out: the OCPP Event Timeline, user_events outbox, and Email Notifications panel never show the driver's email address — only transaction IDs and statuses.
@@ -345,8 +359,8 @@ Go to **📤 Send Test Email**, pick a saved template, type any recipient addres
 
 Integration Monitor and the five pages above share the same backend authorization (`backend/src/adminRoutes.ts`):
 
-- In `docker-compose.mqtt-local.yml` (LOCAL DEMO), `ADMIN_LOCAL_AUTO_LOGIN=true` — the browser gets an automatic, cookie-based local session with no token prompt. This is intended for local development only.
-- In the base `docker-compose.yml` (closer to an `ewh_production` deployment), `ADMIN_LOCAL_AUTO_LOGIN=false`. The frontend currently has **no login form** — the only way in is a direct API call with the `ADMIN_API_TOKEN` (header `x-admin-token` or `?token=` query string), which works for scripts/curl but **not** for the React admin pages themselves. **Before giving Eduardo/Jorit real browser access outside local demo mode, this needs an explicit decision** (e.g. only exposing the admin panel inside an already-trusted network/VPN with `ADMIN_LOCAL_AUTO_LOGIN=true`, or building a token login form in a future iteration). See [DEPLOYMENT.md](DEPLOYMENT.md) section 6.1.
+- Real sign-in is the default everywhere, including the local demo (`docker-compose.mqtt-local.yml`). An optional passwordless local session exists for quick demos: start the stack with `ADMIN_LOCAL_AUTO_LOGIN=true` (in `.env` or the shell). Even then it is only granted to a browser opened on `localhost` on the same machine, never to requests that arrive through a reverse proxy, and **Sign out** always keeps you signed out. `docker-compose.prod.yml` forces it off.
+- In the base `docker-compose.yml` (closer to an `ewh_production` deployment), `ADMIN_LOCAL_AUTO_LOGIN=false`. There is now a real sign-in form (username + password) shown automatically on every admin page when no session exists — backed by the `admin_users` table (bcrypt-hashed passwords, per-IP+username rate-limited login, CSRF-protected sessions). The first account is created once, automatically, from `ADMIN_BOOTSTRAP_USERNAME`/`ADMIN_BOOTSTRAP_PASSWORD_FILE` (see Environment Variables above) the first time the table is empty. `ADMIN_API_TOKEN` remains available as a separate way for scripts/automation to call `/api/admin/*` without logging in. See [DEPLOYMENT.md](DEPLOYMENT.md) section 6.1.
 
 
 
@@ -380,15 +394,21 @@ Caddy then obtains and renews a TLS certificate automatically and proxies `/api/
 
 ## Security checklist before any shared/public deployment
 
-This repository is safe to publish as **source code** (see verification below), but several values are intentionally insecure development defaults that **must** be changed before running it anywhere other than your own machine:
+This repository is safe to publish as **source code** (see verification below). Secrets now live
+exclusively in `backend/secrets/*.txt` / `mqtt-bridge/secrets/*.txt` / `email-notifications/secrets/*.txt`
+(Docker Secrets, gitignored, never baked into images) instead of hardcoded in `docker-compose.yml` —
+still double-check the following before any shared/public deployment:
 
-- [ ] Change `ADMIN_API_TOKEN` and `INTERNAL_SERVICE_TOKEN` in `docker-compose.yml` (currently `local-dev-*-token-change-me`, literally named to remind you).
-- [ ] Change the MySQL root password (`rootpassword123`) and RabbitMQ credentials (`guest`/`guest`) — currently plain, well-known defaults.
-- [ ] Decide how Eduardo/Jorit will reach the admin panel from a browser outside local demo mode (see "Admin access control" above — there is currently no login form, only an automatic local-only cookie session or a token usable from scripts).
+- [ ] Make sure every file under `backend/secrets/*.txt` holds a real, strong, unique value (not the
+      placeholder used for local development) — `db_root_password`, `rabbitmq_password`,
+      `admin_api_token`, `internal_service_token`, `admin_bootstrap_password`.
+- [ ] Change `ADMIN_BOOTSTRAP_USERNAME` (default `admin`) if you want a different first-admin username.
 - [ ] Set up HTTPS (see above) if the deployment is reachable from outside a trusted/private network.
-- [ ] Keep `.env`, `email-notifications/secrets/*.txt` and `mqtt-bridge/secrets/*.txt` **out of git** (already enforced by `.gitignore` — verified, nothing with real credentials is tracked as of this revision).
+- [ ] Keep `.env`, `backend/secrets/*.txt`, `email-notifications/secrets/*.txt` and
+      `mqtt-bridge/secrets/*.txt` **out of git** (already enforced by `.gitignore` — verified, nothing
+      with real credentials is tracked as of this revision).
 
-What's already safe by default: MySQL (`3307`) and RabbitMQ (`5672`/`15672`) are bound to `127.0.0.1` only; internal services (`mqtt-bridge`, `ocpp-consumer`, `email-notifications`) publish no ports to the host at all; driver email addresses are never persisted to MySQL/logs; a freshly migrated database always ships with zero active event mappings (no accidental real notifications).
+What's already safe by default: MySQL (`3307`) and RabbitMQ (`5672`/`15672`) are bound to `127.0.0.1` only; internal services (`mqtt-bridge`, `ocpp-consumer`, `email-notifications`) publish no ports to the host at all; driver email addresses are never persisted to MySQL/logs; a freshly migrated database always ships with zero active event mappings (no accidental real notifications); the admin panel requires either a logged-in session or a script token, never anonymous access.
 
 ### Privacy summary
 

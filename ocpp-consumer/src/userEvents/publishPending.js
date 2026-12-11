@@ -4,7 +4,7 @@ const mqtt = require('mqtt');
 const logger = require('../logger');
 const { localMqttUrl, SANDBOX_HOST, allowPublish } = require('./publisherConfig');
 const { topicForUserEvent } = require('./builder');
-const { validateUserEvent } = require('./schema');
+const { validateUserEvent, SESSION_ID_REGEX } = require('./schema');
 const { getDeliverableUserEvents, markDelivery } = require('./outbox');
 
 function assertLocalOnly(url) {
@@ -47,8 +47,8 @@ async function publishPendingUserEvents() {
       continue;
     }
 
-    const connectorNumber = payload.id.match(/c(\d)/)[1];
-    const topic = topicForUserEvent(connectorNumber);
+    const [, site, connectorNumber] = payload.id.match(SESSION_ID_REGEX);
+    const topic = topicForUserEvent(site, Number(connectorNumber));
 
     await new Promise((resolve) => {
       client.publish(topic, JSON.stringify(payload), { qos: 1 }, async (err) => {

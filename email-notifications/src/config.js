@@ -25,11 +25,22 @@ function readSecret(envValue, fileEnvValue) {
   return undefined;
 }
 
+function buildRabbitMqUrl() {
+  const user = process.env.RABBITMQ_USER;
+  const password = readSecret(process.env.RABBITMQ_PASSWORD, process.env.RABBITMQ_PASSWORD_FILE);
+  if (user && password) {
+    const host = process.env.RABBITMQ_HOST || 'rabbitmq';
+    const port = process.env.RABBITMQ_PORT || '5672';
+    return `amqp://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}`;
+  }
+  return process.env.RABBITMQ_URL || 'amqp://guest:guest@rabbitmq:5672';
+}
+
 const VALID_EMAIL_MODES = ['local_demo', 'local_real_smtp_test', 'ewh_production'];
 const emailMode = VALID_EMAIL_MODES.includes(process.env.EMAIL_MODE) ? process.env.EMAIL_MODE : 'local_demo';
 
 module.exports = {
-  rabbitMqUrl: process.env.RABBITMQ_URL || 'amqp://guest:guest@rabbitmq:5672',
+  rabbitMqUrl: buildRabbitMqUrl(),
   // Fanout shared with ocpp-consumer (see mqtt-bridge/src/rabbitmq.js): both receive all
   // events without competing for the same messages.
   ocppEventsExchange: process.env.OCPP_EVENTS_EXCHANGE || 'ocpp_manager_events_fanout',
@@ -37,7 +48,7 @@ module.exports = {
   db: {
     host: process.env.DB_HOST || 'localhost',
     user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || 'root',
+    password: readSecret(process.env.DB_PASSWORD, process.env.DB_PASSWORD_FILE) || 'root',
     database: process.env.DB_NAME || 'ev_trial_demo',
   },
   healthFile: process.env.EMAIL_NOTIFICATIONS_HEALTH_FILE || '/tmp/email-notifications-healthy',
@@ -47,7 +58,7 @@ module.exports = {
   // Protects the sensitive write endpoints (contact registration, reconciliation). The other
   // internal endpoints (read-only, no PII) rely on Docker network isolation, same as
   // the project's other internal services (mqtt-bridge/ocpp-consumer don't add a token to /status).
-  internalServiceToken: process.env.INTERNAL_SERVICE_TOKEN || '',
+  internalServiceToken: readSecret(process.env.INTERNAL_SERVICE_TOKEN, process.env.INTERNAL_SERVICE_TOKEN_FILE) || '',
 
   // --- Email mode (Priority 3): decides which additional safeguards apply when sending. ---
   // 'local_demo'           -> Mailpit, fake recipients, never reaches the Internet.

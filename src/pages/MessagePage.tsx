@@ -74,6 +74,8 @@ export default function MessagePage() {
     const userPreference = sessionStorage.getItem('userPreference') || null;
     const identityType = sessionStorage.getItem('identity_type') || null;
     const qrScannedAt = sessionStorage.getItem('qrScannedAt') || null;
+    const chargerNumber = sessionStorage.getItem('chargerNumber');
+    const site = sessionStorage.getItem('site') || 'plb';
 
     sessionStorage.setItem('durationRange', duration);
     sessionStorage.setItem('messageShown', safeVariant);
@@ -86,7 +88,9 @@ export default function MessagePage() {
         userPreference,
         identityType,
         messageShown: safeVariant,
-        qrScannedAt
+        qrScannedAt,
+        chargerNumber: chargerNumber ? parseInt(chargerNumber, 10) : null,
+        site
       });
       return true;
     } catch (err) {

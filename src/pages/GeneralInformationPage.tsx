@@ -15,6 +15,12 @@ export default function GeneralInformationPage() {
   const [loading, setLoading] = useState(false);
   const { lang } = useLanguage();
   const t = translations.general;
+  const hotelName = sessionStorage.getItem('hotelName');
+  const welcome = hotelName
+    ? lang === 'de'
+      ? `Willkommen beim Laden: ${hotelName}.`
+      : `Welcome to charging at ${hotelName}.`
+    : t.welcome[lang];
 
   // [UPDATED] Handle primary "WEITER" button: randomize path
   // 50% → IdentityQuestionPage, 50% → MessagePage with random variant (promotion|prevention)
@@ -62,7 +68,14 @@ export default function GeneralInformationPage() {
     try {
       const chargePointId = sessionStorage.getItem('chargePointId') || 'charger-1';
       const qrScannedAt = sessionStorage.getItem('qrScannedAt') || null;
-      const response = await axios.post(`${API_URL}/sessions/direct-payment`, { chargePointId, qrScannedAt });
+      const chargerNumber = sessionStorage.getItem('chargerNumber');
+      const site = sessionStorage.getItem('site') || 'plb';
+      const response = await axios.post(`${API_URL}/sessions/direct-payment`, {
+        chargePointId,
+        qrScannedAt,
+        chargerNumber: chargerNumber ? parseInt(chargerNumber, 10) : null,
+        site
+      });
       const { sessionId } = response.data;
 
       sessionStorage.setItem('sessionId', sessionId);
@@ -96,7 +109,7 @@ export default function GeneralInformationPage() {
 
         <div className="mb-8">
           <p className="text-gray-900 leading-relaxed text-center text-lg">
-            <span className="font-semibold">{t.welcome[lang]}</span>
+            <span className="font-semibold">{welcome}</span>
             {' '}{t.welcomeBody[lang]}
             {' '}<span className="font-medium">{t.welcomeHighlight[lang]}</span>
           </p>

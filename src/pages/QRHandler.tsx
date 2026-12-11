@@ -23,6 +23,9 @@ export default function QRHandler() {
     if (chargerNumber !== null) {
       sessionStorage.setItem('chargerNumber', String(chargerNumber));
     }
+    // Legacy /qr/charger-N route only ever existed for the original 'plb' site.
+    sessionStorage.setItem('site', 'plb');
+    sessionStorage.removeItem('hotelName');
     // Real survey start timestamp (moment of the scan), distinct from when the decision/payment is confirmed.
     sessionStorage.setItem('qrScannedAt', new Date().toISOString());
 

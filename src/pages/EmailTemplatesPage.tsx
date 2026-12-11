@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { adminApi, useAdminAccess } from '../lib/adminApi';
+import { AdminLoginForm } from '../components/AdminLoginForm';
 import AdminNav from '../components/AdminNav';
 import TemplateEditor from '../components/TemplateEditor';
 
@@ -24,7 +25,7 @@ const SAMPLE_VARIABLES = {
 };
 
 export default function EmailTemplatesPage() {
-  const { state } = useAdminAccess();
+  const { state, reason, login } = useAdminAccess();
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [selected, setSelected] = useState<TemplateFull | null>(null);
   const [isNew, setIsNew] = useState(false);
@@ -133,7 +134,7 @@ export default function EmailTemplatesPage() {
         <AdminNav />
 
         {state === 'connecting' && <p className="text-gray-500">Connecting…</p>}
-        {state === 'denied' && <p className="text-red-700">Access not granted.</p>}
+        {state === 'denied' && <AdminLoginForm reason={reason} onLogin={login} />}
 
         {state === 'granted' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { adminApi, useAdminAccess } from '../lib/adminApi';
+import { AdminLoginForm } from '../components/AdminLoginForm';
 import AdminNav from '../components/AdminNav';
 
 interface EmailStatus {
@@ -53,7 +54,7 @@ const TONE_CLASSES: Record<'green' | 'yellow' | 'red', string> = {
 };
 
 export default function SmtpSettingsPage() {
-  const { state } = useAdminAccess();
+  const { state, reason, login } = useAdminAccess();
   const [email, setEmail] = useState<EmailStatus | null>(null);
   const [verifyMessage, setVerifyMessage] = useState('');
   const [verifyBusy, setVerifyBusy] = useState(false);
@@ -95,7 +96,7 @@ export default function SmtpSettingsPage() {
         <AdminNav />
 
         {state === 'connecting' && <p className="text-gray-500">Connecting…</p>}
-        {state === 'denied' && <p className="text-red-700">Access not granted.</p>}
+        {state === 'denied' && <AdminLoginForm reason={reason} onLogin={login} />}
 
         {state === 'granted' && email && (
           <div className="bg-white rounded-xl shadow-md border border-gray-200 p-6 space-y-4">

@@ -11,6 +11,7 @@ const pool = require('../db');
 const logger = require('../logger');
 const { buildUserEventFromTrialSession } = require('../userEvents/fromTrialSession');
 const { enqueueUserEvent } = require('../userEvents/outbox');
+const { triggerPublishAfterConfirm } = require('../userEvents/realPublisher');
 
 function parseArgs(argv) {
   const args = {};
@@ -64,6 +65,15 @@ async function confirmLink({ transactionId, confirmedBy, trialSessionArg }) {
     trialSessionId = trialSessionArg;
   }
 
+  // Built (and validated) before persisting the confirmation, so an invalid survey can never leave a
+  // confirmed link without its user_event.
+  const payload = await buildUserEventFromTrialSession({
+    site: link.site,
+    transactionId,
+    connectorNumber: link.charger_number,
+    trialSessionId,
+  });
+
   if (link.link_status === 'confirmed') {
     logger.info('The link was already confirmed; only rebuilding the user_event', {
       transactionId,
@@ -78,12 +88,6 @@ async function confirmLink({ transactionId, confirmedBy, trialSessionArg }) {
     logger.info('Link manually confirmed', { transactionId, trialSessionId, confirmedBy });
   }
 
-  const payload = await buildUserEventFromTrialSession({
-    transactionId,
-    connectorNumber: link.charger_number,
-    trialSessionId,
-  });
-
   const result = await enqueueUserEvent({
     transactionId,
     connectorSessionId: payload.id,
@@ -91,6 +95,13 @@ async function confirmLink({ transactionId, confirmedBy, trialSessionArg }) {
   });
 
   logger.info('user_event enqueue result', { transactionId, result: result.status });
+
+  // Release eligible events automatically once confirmed (Jorit, 2026-12-09): try to publish
+  // immediately instead of waiting for the next periodic sweep. Never throws — if the real
+  // broker is unreachable or publishing is disabled, the event simply stays 'pending' in the
+  // outbox and the periodic sweep will retry it later.
+  await triggerPublishAfterConfirm();
+
   return { trialSessionId, payload, enqueueResult: result };
 }
 

@@ -1,12 +1,38 @@
 require('dotenv').config();
+const fs = require('fs');
+
+// Reads a secret from a file (preferred, e.g. a Docker secret) or an environment variable
+// (development only). Same convention used across the other services.
+function readSecret(envValue, fileEnvValue) {
+  if (fileEnvValue) {
+    try {
+      const content = fs.readFileSync(fileEnvValue, 'utf8').trim();
+      if (content.length > 0) return content;
+    } catch {
+      // fall through
+    }
+  }
+  return envValue && envValue.trim().length > 0 ? envValue.trim() : undefined;
+}
+
+function buildRabbitMqUrl() {
+  const user = process.env.RABBITMQ_USER;
+  const password = readSecret(process.env.RABBITMQ_PASSWORD, process.env.RABBITMQ_PASSWORD_FILE);
+  if (user && password) {
+    const host = process.env.RABBITMQ_HOST || 'rabbitmq';
+    const port = process.env.RABBITMQ_PORT || '5672';
+    return `amqp://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}`;
+  }
+  return process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672';
+}
 
 module.exports = {
-  rabbitMqUrl: process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672',
+  rabbitMqUrl: buildRabbitMqUrl(),
   ocppEventsQueue: process.env.OCPP_EVENTS_QUEUE || 'ocpp_manager_events',
   db: {
     host: process.env.DB_HOST || 'localhost',
     user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || 'root',
+    password: readSecret(process.env.DB_PASSWORD, process.env.DB_PASSWORD_FILE) || 'root',
     database: process.env.DB_NAME || 'ev_trial_demo',
   },
   healthFile: process.env.OCPP_CONSUMER_HEALTH_FILE || '/tmp/ocpp-consumer-healthy',

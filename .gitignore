@@ -19,6 +19,11 @@ mqtt-bridge/secrets/*.txt
 # Real SMTP secrets (email-notifications, Mode B local_real_smtp_test) - never version these
 email-notifications/secrets/*.txt
 
+# Production secrets (DB root password, admin tokens, RabbitMQ credentials, admin bootstrap
+# password) - never version these. See backend/secrets/*.txt.example for the expected format.
+# Shared by all services via Docker Compose top-level `secrets:` (single source file per secret).
+backend/secrets/*.txt
+
 # Internal development-only docs/notes (not part of the Jorit/EWH deliverable, see DEPLOYMENT.md)
 /docs/
 /arreglo_flujo.md

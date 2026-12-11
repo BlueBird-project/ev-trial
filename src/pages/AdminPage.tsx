@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import axios from 'axios';
 import { Link } from 'react-router-dom';
-import { API_URL } from '../lib/api';
+import { adminApi, useAdminAccess } from '../lib/adminApi';
+import { AdminLoginForm } from '../components/AdminLoginForm';
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 
@@ -20,6 +20,7 @@ interface Session {
 }
 
 export default function AdminPage() {
+  const { state, reason, login } = useAdminAccess();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterGroup, setFilterGroup] = useState<string>('');
@@ -45,12 +46,12 @@ export default function AdminPage() {
   });
 
   useEffect(() => {
-    fetchSessions();
-  }, []);
+    if (state === 'granted') fetchSessions();
+  }, [state]);
 
   async function fetchSessions() {
     try {
-      const response = await axios.get(`${API_URL}/sessions`);
+      const response = await adminApi.get('/sessions');
       setSessions(response.data);
       calculateStats(response.data);
       setLoading(false);
@@ -66,8 +67,9 @@ export default function AdminPage() {
     const greenAssigned = data.filter(s => s.experimental_group === 'green_assigned').length;
     const techAssigned = data.filter(s => s.experimental_group === 'tech_assigned').length;
     const completed = data.filter(s => s.completed_at !== null).length;
-    const flexible = data.filter(s => s.duration_range && s.duration_range !== 'now').length;
-    const flexibilityRate = completed > 0 ? Math.round((flexible / completed) * 100) : 0;
+    const answered = data.filter(s => s.completed_at !== null && s.duration_range && s.duration_range !== 'skipped').length;
+    const flexible = data.filter(s => s.duration_range === '12h' || s.duration_range === '24h').length;
+    const flexibilityRate = answered > 0 ? Math.round((flexible / answered) * 100) : 0;
 
     setStats({
       total,
@@ -117,18 +119,22 @@ export default function AdminPage() {
     const styles = {
       control: 'bg-purple-100 text-purple-800',
       green_assigned: 'bg-green-100 text-green-800',
-      tech_assigned: 'bg-blue-100 text-blue-800'
+      tech_assigned: 'bg-blue-100 text-blue-800',
+      matched: 'bg-amber-100 text-amber-800',
+      skipped: 'bg-gray-100 text-gray-600'
     };
     
     const labels = {
       control: 'Control',
       green_assigned: 'Green Assigned',
-      tech_assigned: 'Tech Assigned'
+      tech_assigned: 'Tech Assigned',
+      matched: 'Matched',
+      skipped: 'Skipped survey'
     };
 
     return (
-      <span className={`px-3 py-1 rounded-full text-xs font-semibold ${styles[group as keyof typeof styles]}`}>
-        {labels[group as keyof typeof labels]}
+      <span className={`px-3 py-1 rounded-full text-xs font-semibold ${styles[group as keyof typeof styles] || 'bg-gray-100 text-gray-600'}`}>
+        {labels[group as keyof typeof labels] || group}
       </span>
     );
   }
@@ -139,19 +145,33 @@ export default function AdminPage() {
     const styles = {
       nein: 'bg-red-100 text-red-800',
       '12h': 'bg-yellow-100 text-yellow-800',
-      '24h': 'bg-green-100 text-green-800'
+      '24h': 'bg-green-100 text-green-800',
+      skipped: 'bg-gray-100 text-gray-600'
     };
 
     const labels = {
       nein: 'No Flexibility',
       '12h': '12h Flexible',
-      '24h': '24h Flexible'
+      '24h': '24h Flexible',
+      skipped: 'Skipped survey'
     };
 
     return (
-      <span className={`px-3 py-1 rounded-full text-xs font-semibold ${styles[duration as keyof typeof styles]}`}>
-        {labels[duration as keyof typeof labels]}
+      <span className={`px-3 py-1 rounded-full text-xs font-semibold ${styles[duration as keyof typeof styles] || 'bg-gray-100 text-gray-600'}`}>
+        {labels[duration as keyof typeof labels] || duration}
       </span>
+    );
+  }
+
+  if (state !== 'granted') {
+    return (
+      <div className="min-h-screen bg-gray-50 py-8 px-4">
+        <div className="max-w-md mx-auto">
+          <h1 className="text-4xl font-bold text-gray-900 mb-6">Admin Dashboard</h1>
+          {state === 'connecting' && <p className="text-gray-500">Connecting…</p>}
+          {state === 'denied' && <AdminLoginForm reason={reason} onLogin={login} />}
+        </div>
+      </div>
     );
   }
 
@@ -212,7 +232,7 @@ export default function AdminPage() {
                   <button
                     onClick={async () => {
                       try {
-                        await axios.delete(`${API_URL}/sessions`);
+                        await adminApi.delete('/sessions');
                         setDeleteStep(0);
                         fetchSessions();
                       } catch (err) {
@@ -307,8 +327,8 @@ export default function AdminPage() {
                 <option value="">All</option>
                 <option value="control">Control</option>
                 <option value="green_assigned">Green Assigned</option>
-                <option value="tech_assigned">Tech Assigned</option>
-              </select>
+                <option value="tech_assigned">Tech Assigned</option>                  <option value="matched">Matched</option>
+                  <option value="skipped">Skipped survey</option>              </select>
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Identity</label>
@@ -319,8 +339,8 @@ export default function AdminPage() {
               >
                 <option value="">All</option>
                 <option value="growth">Growth</option>
-                <option value="safety">Safety</option>
-              </select>
+                <option value="safety">Safety</option>                  <option value="random">Random</option>
+                  <option value="skipped">Skipped survey</option>              </select>
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Message Shown</label>
@@ -330,8 +350,10 @@ export default function AdminPage() {
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               >
                 <option value="">All</option>
-                <option value="green">Green</option>
-                <option value="tech">Tech</option>
+                  <option value="promotion">Promotion</option>
+                  <option value="prevention">Prevention</option>
+                  <option value="green">Green (legacy)</option>
+                  <option value="tech">Tech (legacy)</option>
               </select>
             </div>
             <div>
@@ -344,8 +366,7 @@ export default function AdminPage() {
                 <option value="">All</option>
                 <option value="nein">Nein</option>
                 <option value="12h">12h</option>
-                <option value="24h">24h</option>
-              </select>
+                <option value="24h">24h</option>                  <option value="skipped">Skipped survey</option>              </select>
             </div>
           </div>
           <div className="mt-3 text-sm text-gray-500">
@@ -434,11 +455,11 @@ export default function AdminPage() {
                       <td className="px-6 py-4 whitespace-nowrap">
                         {session.message_shown ? (
                           <span className={`px-2 py-1 rounded text-xs font-medium ${
-                            session.message_shown === 'promotion' 
+                            session.message_shown === 'promotion' || session.message_shown === 'green'
                               ? 'bg-green-100 text-green-700' 
                               : 'bg-blue-100 text-blue-700'
                           }`}>
-                            {session.message_shown === 'promotion' ? '☀️ Promotion' : '🛡️ Prevention'}
+                            {({ promotion: '☀️ Promotion', prevention: '🛡️ Prevention', green: '🌿 Green', tech: '⚙️ Tech' } as Record<string, string>)[session.message_shown] || session.message_shown}
                           </span>
                         ) : (
                           <span className="text-gray-400">—</span>

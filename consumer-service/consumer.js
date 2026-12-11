@@ -1,11 +1,37 @@
 const amqp = require('amqplib');
 const mysql = require('mysql2/promise');
+const fs = require('fs');
 require('dotenv').config();
 
-const RABBITMQ_URL = process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672';
+// Reads a secret from a file (preferred, e.g. a Docker secret) or an environment variable
+// (development only). Same convention used across the other services.
+function readSecret(envValue, fileEnvValue) {
+  if (fileEnvValue) {
+    try {
+      const content = fs.readFileSync(fileEnvValue, 'utf8').trim();
+      if (content.length > 0) return content;
+    } catch {
+      // fall through
+    }
+  }
+  return envValue && envValue.trim().length > 0 ? envValue.trim() : undefined;
+}
+
+function buildRabbitMqUrl() {
+  const user = process.env.RABBITMQ_USER;
+  const password = readSecret(process.env.RABBITMQ_PASSWORD, process.env.RABBITMQ_PASSWORD_FILE);
+  if (user && password) {
+    const host = process.env.RABBITMQ_HOST || 'rabbitmq';
+    const port = process.env.RABBITMQ_PORT || '5672';
+    return `amqp://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}`;
+  }
+  return process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672';
+}
+
+const RABBITMQ_URL = buildRabbitMqUrl();
 const MYSQL_HOST = process.env.MYSQL_HOST || 'localhost';
 const MYSQL_USER = process.env.MYSQL_USER || 'root';
-const MYSQL_PASSWORD = process.env.MYSQL_PASSWORD || 'root';
+const MYSQL_PASSWORD = readSecret(process.env.MYSQL_PASSWORD, process.env.MYSQL_PASSWORD_FILE) || 'root';
 const MYSQL_DATABASE = process.env.MYSQL_DATABASE || 'ev_trial_demo';
 const QUEUE_NAME = process.env.QUEUE_NAME || 'eventos_carga';
 

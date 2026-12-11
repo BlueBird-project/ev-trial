@@ -22,6 +22,17 @@ const SANDBOX_HOST = 'sndbx.ewhindelang.de';
 // Hosts allowed for local development mode without TLS (our own Mosquitto broker).
 const ALLOWED_INSECURE_HOSTS = ['mosquitto-local', 'localhost', '127.0.0.1'];
 
+function buildRabbitMqUrl() {
+  const user = process.env.RABBITMQ_USER;
+  const password = readSecret(process.env.RABBITMQ_PASSWORD, process.env.RABBITMQ_PASSWORD_FILE);
+  if (user && password) {
+    const host = process.env.RABBITMQ_HOST || 'rabbitmq';
+    const port = process.env.RABBITMQ_PORT || '5672';
+    return `amqp://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}`;
+  }
+  return process.env.RABBITMQ_URL || 'amqp://guest:guest@rabbitmq:5672';
+}
+
 const config = {
   host: process.env.MQTT_HOST || SANDBOX_HOST,
   port: Number(process.env.MQTT_PORT || 8883),
@@ -29,7 +40,7 @@ const config = {
   protocolVersion: Number(process.env.MQTT_PROTOCOL_VERSION || 4), // 4 = MQTT 3.1.1
   username: process.env.MQTT_USERNAME !== undefined ? process.env.MQTT_USERNAME : 'ui',
   password: readSecret(process.env.MQTT_PASSWORD, process.env.MQTT_PASSWORD_FILE),
-  topicSubscribe: process.env.MQTT_TOPIC_SUBSCRIBE || 'bluebird/plb/charging_sessions/ocpp_manager/+',
+  topicSubscribe: process.env.MQTT_TOPIC_SUBSCRIBE || 'bluebird/+/charging_sessions/ocpp_manager/+',
   qos: Number(process.env.MQTT_QOS || 1),
   clientIdPrefix: process.env.MQTT_CLIENT_ID_PREFIX || 'bluebird-mqtt-bridge',
   minTlsVersion: process.env.MQTT_MIN_TLS_VERSION || 'TLSv1.2',
@@ -38,7 +49,7 @@ const config = {
   maxReconnectMs: Number(process.env.MQTT_MAX_RECONNECT_MS || 30000),
   allowInsecureLocal: process.env.MQTT_ALLOW_INSECURE_LOCAL === 'true',
   // Internal RabbitMQ (our own infrastructure, NOT the EWH broker): forwarding of validated events.
-  rabbitMqUrl: process.env.RABBITMQ_URL || 'amqp://guest:guest@rabbitmq:5672',
+  rabbitMqUrl: buildRabbitMqUrl(),
   ocppEventsQueue: process.env.OCPP_EVENTS_QUEUE || 'ocpp_manager_events',
   // Fanout: the same event must reach both ocpp-consumer (persistence) AND email-notifications
   // (notifications), without the two competing for messages from a single queue.

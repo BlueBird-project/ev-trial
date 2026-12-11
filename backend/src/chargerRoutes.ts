@@ -131,15 +131,20 @@ async function publicUrlFor(pool: Pool, hash: string): Promise<string> {
 // unsafe configuration at the moment a charger is created/edited/activated — it does NOT block
 // creating a charger with no connectors at all (a "draft"), since a charger with zero connectors
 // can never be matched by any real OCPP event in the first place.
+// Connector numbers are only unique WITHIN a site (Jorit, 2026-12-09 meeting): PLB/C1 and EWH/C1
+// must be able to coexist. `siteCode` must be the site of the charger being created/edited
+// (looked up by the caller via its hotel), so the collision check only looks at other chargers
+// belonging to hotels of that SAME site.
 async function assertNoActiveConnectorCollision(
   pool: Pool,
   excludeChargerId: string | null,
+  siteCode: string,
   connectorNumbers: number[]
 ): Promise<string | null> {
   const uniqueNumbers = [...new Set(connectorNumbers)];
   if (uniqueNumbers.length === 0) return null;
   const placeholders = uniqueNumbers.map(() => '?').join(',');
-  const params: any[] = [...uniqueNumbers];
+  const params: any[] = [siteCode, ...uniqueNumbers];
   let excludeClause = '';
   if (excludeChargerId) {
     excludeClause = 'AND c.id != ?';
@@ -149,7 +154,9 @@ async function assertNoActiveConnectorCollision(
     `SELECT cc.connector_number, c.id AS charger_id, c.name AS charger_name
      FROM charger_connectors cc
      JOIN chargers c ON c.id = cc.charger_id
-     WHERE cc.connector_number IN (${placeholders})
+     JOIN hotels h ON h.id = c.hotel_id
+     WHERE h.site_code = ?
+       AND cc.connector_number IN (${placeholders})
        AND cc.is_active = TRUE
        AND c.is_active = TRUE
        AND c.archived_at IS NULL
@@ -159,12 +166,27 @@ async function assertNoActiveConnectorCollision(
   if (rows.length === 0) return null;
   const conflict = rows[0];
   return (
-    `Connector ${conflict.connector_number} is already active on another charger ("${conflict.charger_name}"). ` +
-    `The current OCPP contract has no charge-point identifier alongside the connector number (see docs/CONTRACTS.md), ` +
+    `Connector ${conflict.connector_number} is already active on another charger ("${conflict.charger_name}") on site "${siteCode}". ` +
+    `The current OCPP contract has no charge-point identifier alongside the site+connector number, ` +
     `so it is not possible to safely tell apart started/stopped events from two active chargers sharing the same ` +
-    `number. Deactivate or archive the other charger first, choose a different connector number, or leave this ` +
+    `site+number. Deactivate or archive the other charger first, choose a different connector number, or leave this ` +
     `charger without a connector for now (it can be assigned later).`
   );
+}
+
+// Looks up the site_code of the hotel a charger belongs to (or will belong to). Used so the
+// collision check above is always scoped correctly, without trusting any site value a client might submit.
+async function getHotelSiteCode(pool: Pool, hotelId: string): Promise<string | null> {
+  const [rows]: any = await pool.query('SELECT site_code FROM hotels WHERE id = ?', [hotelId]);
+  return rows.length > 0 ? rows[0].site_code : null;
+}
+
+const SITE_CODE_REGEX = /^[a-z][a-z0-9_-]{1,19}$/;
+
+function normalizeSiteCode(input: unknown): string | null {
+  if (typeof input !== 'string') return null;
+  const trimmed = input.trim().toLowerCase();
+  return SITE_CODE_REGEX.test(trimmed) ? trimmed : null;
 }
 
 export function registerChargerRoutes(app: Express, pool: Pool) {
@@ -220,9 +242,9 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
   router.get('/api/admin/hotels', requireAdminToken, async (_req: Request, res: Response) => {
     try {
       const [rows] = await pool.query(
-        `SELECT h.id, h.name, h.is_demo, h.created_at,
+        `SELECT h.id, h.name, h.site_code, h.is_demo, h.created_at,
                 (SELECT COUNT(*) FROM chargers c WHERE c.hotel_id = h.id AND c.archived_at IS NULL) AS charger_count
-         FROM hotels h ORDER BY h.name ASC`
+         FROM hotels h ORDER BY h.site_code ASC, h.name ASC`
       );
       res.json({ hotels: rows });
     } catch (error) {
@@ -231,16 +253,41 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
     }
   });
 
+  // Lists the known EWH sites in use (e.g. 'plb', 'ewh') so the admin UI can offer a dropdown
+  // instead of free text, without hardcoding the list of sites anywhere in code.
+  router.get('/api/admin/sites', requireAdminToken, async (_req: Request, res: Response) => {
+    try {
+      const [rows]: any = await pool.query(
+        `SELECT site_code, COUNT(*) AS hotel_count FROM hotels GROUP BY site_code ORDER BY site_code ASC`
+      );
+      res.json({ sites: rows.map((r: any) => ({ siteCode: r.site_code, hotelCount: r.hotel_count })) });
+    } catch (error) {
+      console.error('Error listing sites:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
   router.post('/api/admin/hotels', requireAdminToken, async (req: Request, res: Response) => {
     try {
-      const { name } = req.body;
+      const { name, siteCode } = req.body;
       if (!name?.trim()) {
         res.status(400).json({ error: 'Hotel name is required.' });
         return;
       }
+      const normalizedSite = normalizeSiteCode(siteCode ?? 'plb');
+      if (!normalizedSite) {
+        res.status(400).json({
+          error: 'Site code must be 2-20 lowercase letters/digits/hyphens/underscores, starting with a letter (e.g. "plb", "ewh").',
+        });
+        return;
+      }
       const id = randomUUID();
-      await pool.query(`INSERT INTO hotels (id, name, is_demo) VALUES (?, ?, FALSE)`, [id, name.trim()]);
-      res.status(201).json({ id });
+      await pool.query(`INSERT INTO hotels (id, name, site_code, is_demo) VALUES (?, ?, ?, FALSE)`, [
+        id,
+        name.trim(),
+        normalizedSite,
+      ]);
+      res.status(201).json({ id, siteCode: normalizedSite });
     } catch (error) {
       console.error('Error creating hotel:', error);
       res.status(500).json({ error: 'Internal server error' });
@@ -249,9 +296,49 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
 
   router.put('/api/admin/hotels/:id', requireAdminToken, async (req: Request, res: Response) => {
     try {
-      const { name } = req.body;
+      const { name, siteCode } = req.body;
       if (!name?.trim()) {
         res.status(400).json({ error: 'Hotel name is required.' });
+        return;
+      }
+      if (siteCode !== undefined) {
+        const normalizedSite = normalizeSiteCode(siteCode);
+        if (!normalizedSite) {
+          res.status(400).json({
+            error: 'Site code must be 2-20 lowercase letters/digits/hyphens/underscores, starting with a letter (e.g. "plb", "ewh").',
+          });
+          return;
+        }
+        // Changing a hotel's site while it has active chargers could silently create cross-site
+        // connector collisions; block it the same way as any other active-connector collision.
+        const [activeConnectors]: any = await pool.query(
+          `SELECT cc.connector_number FROM charger_connectors cc
+           JOIN chargers c ON c.id = cc.charger_id
+           WHERE c.hotel_id = ? AND cc.is_active = TRUE AND c.is_active = TRUE AND c.archived_at IS NULL`,
+          [req.params.id]
+        );
+        if (activeConnectors.length > 0) {
+          const collision = await assertNoActiveConnectorCollision(
+            pool,
+            null,
+            normalizedSite,
+            activeConnectors.map((r: any) => r.connector_number)
+          );
+          if (collision) {
+            res.status(409).json({ error: `Cannot move this hotel to site "${normalizedSite}": ${collision}` });
+            return;
+          }
+        }
+        const [result]: any = await pool.query(`UPDATE hotels SET name = ?, site_code = ? WHERE id = ?`, [
+          name.trim(),
+          normalizedSite,
+          req.params.id,
+        ]);
+        if (result.affectedRows === 0) {
+          res.status(404).json({ error: 'Hotel not found.' });
+          return;
+        }
+        res.json({ status: 'success' });
         return;
       }
       const [result]: any = await pool.query(`UPDATE hotels SET name = ? WHERE id = ?`, [name.trim(), req.params.id]);
@@ -272,15 +359,16 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
   router.get('/api/admin/chargers/connector-usage', requireAdminToken, async (_req: Request, res: Response) => {
     try {
       const [rows] = await pool.query(
-        `SELECT cc.connector_number, c.id AS charger_id, c.name AS charger_name, h.name AS hotel_name
+        `SELECT cc.connector_number, c.id AS charger_id, c.name AS charger_name, h.name AS hotel_name, h.site_code
          FROM charger_connectors cc
          JOIN chargers c ON c.id = cc.charger_id
          JOIN hotels h ON h.id = c.hotel_id
          WHERE cc.is_active = TRUE AND c.is_active = TRUE AND c.archived_at IS NULL
-         ORDER BY cc.connector_number ASC`
+         ORDER BY h.site_code ASC, cc.connector_number ASC`
       );
       res.json({
         inUse: (rows as any[]).map((r) => ({
+          siteCode: r.site_code,
           connectorNumber: r.connector_number,
           chargerId: r.charger_id,
           chargerName: r.charger_name,
@@ -298,11 +386,11 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
     try {
       const includeArchived = req.query.includeArchived === 'true';
       const [chargerRows]: any = await pool.query(
-        `SELECT c.id, c.hotel_id, h.name AS hotel_name, c.name, c.public_hash, c.ocpp_charge_point_label,
+        `SELECT c.id, c.hotel_id, h.name AS hotel_name, h.site_code, c.name, c.public_hash, c.ocpp_charge_point_label,
                 c.is_active, c.is_demo, c.archived_at, c.created_at, c.updated_at
          FROM chargers c JOIN hotels h ON h.id = c.hotel_id
          ${includeArchived ? '' : 'WHERE c.archived_at IS NULL'}
-         ORDER BY h.name ASC, c.name ASC`
+         ORDER BY h.site_code ASC, h.name ASC, c.name ASC`
       );
       const [connectorRows]: any = await pool.query(
         `SELECT charger_id, connector_number, label, is_active FROM charger_connectors ORDER BY connector_number ASC`
@@ -320,6 +408,7 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
           id: c.id,
           hotelId: c.hotel_id,
           hotelName: c.hotel_name,
+          siteCode: c.site_code,
           name: c.name,
           publicHash: c.public_hash,
           publicUrl: `${base}/bluebird/${c.public_hash}`,
@@ -345,7 +434,7 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
   router.get('/api/admin/chargers/:id', requireAdminToken, async (req: Request, res: Response) => {
     try {
       const [rows]: any = await pool.query(
-        `SELECT c.*, h.name AS hotel_name FROM chargers c JOIN hotels h ON h.id = c.hotel_id WHERE c.id = ?`,
+        `SELECT c.*, h.name AS hotel_name, h.site_code FROM chargers c JOIN hotels h ON h.id = c.hotel_id WHERE c.id = ?`,
         [req.params.id]
       );
       if (rows.length === 0) {
@@ -362,6 +451,7 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
           id: c.id,
           hotelId: c.hotel_id,
           hotelName: c.hotel_name,
+          siteCode: c.site_code,
           name: c.name,
           publicHash: c.public_hash,
           publicUrl: await publicUrlFor(pool, c.public_hash),
@@ -396,17 +486,19 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
         }
       }
 
-      const [hotelRows]: any = await pool.query('SELECT 1 FROM hotels WHERE id = ?', [hotelId]);
+      const [hotelRows]: any = await pool.query('SELECT site_code FROM hotels WHERE id = ?', [hotelId]);
       if (hotelRows.length === 0) {
         res.status(404).json({ error: 'Hotel not found.' });
         return;
       }
+      const siteCode = hotelRows[0].site_code;
 
       // New chargers are created ACTIVE by default: check for collisions BEFORE inserting anything.
       // Skipped entirely when connectorList is empty (a draft charger can never collide).
       const collision = await assertNoActiveConnectorCollision(
         pool,
         null,
+        siteCode,
         connectorList.map((c: any) => Number(c.connectorNumber))
       );
       if (collision) {
@@ -446,7 +538,7 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
         res.status(400).json({ error: 'Charger name is required.' });
         return;
       }
-      const [existing]: any = await pool.query('SELECT is_active FROM chargers WHERE id = ?', [req.params.id]);
+      const [existing]: any = await pool.query('SELECT is_active, hotel_id FROM chargers WHERE id = ?', [req.params.id]);
       if (existing.length === 0) {
         res.status(404).json({ error: 'Charger not found.' });
         return;
@@ -469,8 +561,9 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
         // Only matters to check collisions if THIS charger is active and the connector would stay
         // active after the change: an inactive charger/connector never receives real traffic.
         if (existing[0].is_active) {
+          const siteCode = await getHotelSiteCode(pool, existing[0].hotel_id);
           const activeNumbers = connectors.filter((c: any) => c.isActive !== false).map((c: any) => Number(c.connectorNumber));
-          const collision = await assertNoActiveConnectorCollision(pool, req.params.id, activeNumbers);
+          const collision = await assertNoActiveConnectorCollision(pool, req.params.id, siteCode || 'plb', activeNumbers);
           if (collision) {
             res.status(409).json({ error: collision });
             return;
@@ -502,6 +595,12 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
     try {
       const { isActive } = req.body;
       if (isActive) {
+        const [chargerRows]: any = await pool.query('SELECT hotel_id FROM chargers WHERE id = ?', [req.params.id]);
+        if (chargerRows.length === 0) {
+          res.status(404).json({ error: 'Charger not found.' });
+          return;
+        }
+        const siteCode = (await getHotelSiteCode(pool, chargerRows[0].hotel_id)) || 'plb';
         const [connectorRows]: any = await pool.query(
           'SELECT connector_number FROM charger_connectors WHERE charger_id = ? AND is_active = TRUE',
           [req.params.id]
@@ -509,6 +608,7 @@ export function registerChargerRoutes(app: Express, pool: Pool) {
         const collision = await assertNoActiveConnectorCollision(
           pool,
           req.params.id,
+          siteCode,
           connectorRows.map((r: any) => r.connector_number)
         );
         if (collision) {

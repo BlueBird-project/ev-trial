@@ -3,8 +3,9 @@ import cors from 'cors';
 import mysql from 'mysql2/promise';
 import { v4 as uuidv4 } from 'uuid';
 import http from 'http';
-import { registerAdminRoutes } from './adminRoutes';
+import { registerAdminRoutes, bootstrapAdminUserIfNeeded, requireAdminToken } from './adminRoutes';
 import { registerChargerRoutes } from './chargerRoutes';
+import { readSecret } from './secrets';
 
 const app = express();
 const PORT = 3001;
@@ -14,7 +15,7 @@ app.use(express.json());
 
 // --- Email notification relay (optional, never persisted here) ---
 const EMAIL_NOTIFICATIONS_URL = process.env.EMAIL_NOTIFICATIONS_URL || 'http://email-notifications:8084';
-const INTERNAL_SERVICE_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || '';
+const INTERNAL_SERVICE_TOKEN = readSecret(process.env.INTERNAL_SERVICE_TOKEN, process.env.INTERNAL_SERVICE_TOKEN_FILE);
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // Anti-abuse rate limiting for the public contact registration endpoint (security PRIORITY):
@@ -88,7 +89,7 @@ function postInternalJson(
 const pool = mysql.createPool({
   host: process.env.DB_HOST || 'localhost',
   user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || 'kevin',
+  password: readSecret(process.env.DB_PASSWORD, process.env.DB_PASSWORD_FILE) || 'kevin',
   database: process.env.DB_NAME || 'ev_trial_demo',
   waitForConnections: true,
   connectionLimit: 10,
@@ -175,24 +176,34 @@ app.post('/api/sessions/:sessionId/decision', async (req: Request, res: Response
       identityType,
       messageShown,
       chargePointId,
-      qrScannedAt
+      qrScannedAt,
+      chargerNumber,
+      site
     } = req.body;
 
     if (!durationRange || !['nein', '12h', '24h'].includes(durationRange)) {
       return res.status(400).json({ error: 'Invalid durationRange' });
     }
 
+    // chargerNumber/site are OPTIONAL and, when provided by the frontend (already resolved via the
+    // legacy /qr/charger-N route or the public /api/chargers/public/:hash lookup), are stored
+    // immediately — i.e. correlation candidacy no longer depends on the simulated /payment step
+    // reaching this session (production: "real payment occurs outside our application", Jorit
+    // 2026-12-09). /payment below still works exactly as before for the local demo flow.
+    const num = chargerNumber != null ? parseInt(chargerNumber, 10) : null;
+    const siteCode = typeof site === 'string' && site.trim() ? site.trim().toLowerCase() : 'plb';
+
     // survey_submitted_at is the REAL time the survey was submitted (set by the server, not by the
     // client): it's the value that must be used as `ts` when building the user_events packet. qr_scanned_at
     // is informational only (the moment the QR was scanned, earlier than and distinct from survey submission).
     await pool.query(
       `INSERT INTO trial_sessions
-      (session_id, charge_point_id, experimental_group, identity_type, user_preference, message_shown, duration_range, qr_scanned_at, survey_submitted_at, created_at, completed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())`,
-      [sessionId, chargePointId, experimentalGroup, identityType || null, userPreference, messageShown, durationRange, qrScannedAt ? new Date(qrScannedAt) : null]
+      (session_id, charge_point_id, charger_number, site, experimental_group, identity_type, user_preference, message_shown, duration_range, qr_scanned_at, survey_submitted_at, created_at, completed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())`,
+      [sessionId, chargePointId, Number.isInteger(num) ? num : null, siteCode, experimentalGroup, identityType || null, userPreference, messageShown, durationRange, qrScannedAt ? new Date(qrScannedAt) : null]
     );
 
-    console.log(` Decision recorded for session ${sessionId}:`, { durationRange, identityType, userPreference });
+    console.log(` Decision recorded for session ${sessionId}:`, { durationRange, identityType, userPreference, chargerNumber: num, site: siteCode });
 
     res.json({ status: 'success' });
   } catch (error) {
@@ -226,21 +237,25 @@ app.post('/api/sessions/:sessionId/soc-battery', async (req: Request, res: Respo
 
 app.post('/api/sessions/direct-payment', async (req: Request, res: Response) => {
   try {
-    const { chargePointId, qrScannedAt } = req.body;
+    const { chargePointId, qrScannedAt, chargerNumber, site } = req.body;
     const sessionId = uuidv4();
 
     const chargerMatch = (chargePointId || '').match(/^charger-(\d+)$/);
-    const chargerNumber = chargerMatch ? parseInt(chargerMatch[1], 10) : null;
+    const legacyChargerNumber = chargerMatch ? parseInt(chargerMatch[1], 10) : null;
+    const explicitChargerNumber = chargerNumber != null ? parseInt(chargerNumber, 10) : null;
+    const resolvedChargerNumber = Number.isInteger(explicitChargerNumber) ? explicitChargerNumber : legacyChargerNumber;
+    const siteCode = typeof site === 'string' && site.trim() ? site.trim().toLowerCase() : 'plb';
 
-    // Same as in /decision: survey_submitted_at is the real (server-side) time of survey submission/skip.
+    // Same as in /decision: survey_submitted_at is the real (server-side) time of survey submission/skip,
+    // and charger_number/site are stored immediately rather than waiting for the simulated /payment step.
     await pool.query(
       `INSERT INTO trial_sessions
-      (session_id, charge_point_id, charger_number, experimental_group, identity_type, user_preference, message_shown, duration_range, qr_scanned_at, survey_submitted_at, created_at, completed_at)
-      VALUES (?, ?, ?, 'skipped', 'skipped', 'skipped', NULL, 'skipped', ?, NOW(), NOW(), NOW())`,
-      [sessionId, chargePointId || 'charger-1', chargerNumber, qrScannedAt ? new Date(qrScannedAt) : null]
+      (session_id, charge_point_id, charger_number, site, experimental_group, identity_type, user_preference, message_shown, duration_range, qr_scanned_at, survey_submitted_at, created_at, completed_at)
+      VALUES (?, ?, ?, ?, 'skipped', 'skipped', 'skipped', NULL, 'skipped', ?, NOW(), NOW(), NOW())`,
+      [sessionId, chargePointId || 'charger-1', resolvedChargerNumber, siteCode, qrScannedAt ? new Date(qrScannedAt) : null]
     );
 
-    console.log(` Direct payment session created: ${sessionId}`);
+    console.log(` Direct payment session created: ${sessionId}`, { chargerNumber: resolvedChargerNumber, site: siteCode });
     res.json({ sessionId });
   } catch (error) {
     console.error('Error creating direct payment session:', error);
@@ -296,7 +311,7 @@ app.post('/api/sessions/:sessionId/payment', async (req: Request, res: Response)
   }
 });
 
-app.get('/api/sessions', async (req: Request, res: Response) => {
+app.get('/api/sessions', requireAdminToken, async (req: Request, res: Response) => {
   try {
     const [rows] = await pool.query(
       'SELECT * FROM trial_sessions ORDER BY created_at DESC LIMIT 100'
@@ -308,7 +323,7 @@ app.get('/api/sessions', async (req: Request, res: Response) => {
   }
 });
 
-app.delete('/api/sessions', async (req: Request, res: Response) => {
+app.delete('/api/sessions', requireAdminToken, async (req: Request, res: Response) => {
   try {
     const [result] = await pool.query('DELETE FROM trial_sessions') as any;
     console.log(`🗑 Deleted ${result.affectedRows} sessions`);
@@ -362,6 +377,7 @@ app.post('/api/sessions/:sessionId/email-notification', async (req: Request, res
 
 registerAdminRoutes(app, pool);
 registerChargerRoutes(app, pool);
+bootstrapAdminUserIfNeeded(pool);
 
 // --- Charger Management (Eduardo/Jorit request, 26/11/2026): public resolution of /bluebird/:hash ---
 // PUBLIC route (no authentication): the flow opened from a QR code must never require an admin
@@ -371,7 +387,7 @@ app.get('/api/chargers/public/:hash', async (req: Request, res: Response) => {
   try {
     const { hash } = req.params;
     const [rows]: any = await pool.query(
-      `SELECT c.id, c.name, c.is_active, c.archived_at, h.name AS hotel_name
+      `SELECT c.id, c.name, c.is_active, c.archived_at, h.name AS hotel_name, h.site_code
        FROM chargers c JOIN hotels h ON h.id = c.hotel_id
        WHERE c.public_hash = ?`,
       [hash]
@@ -399,6 +415,7 @@ app.get('/api/chargers/public/:hash', async (req: Request, res: Response) => {
     res.json({
       chargerName: charger.name,
       hotelName: charger.hotel_name,
+      site: charger.site_code,
       connectors: connectorRows.map((r: any) => ({ connectorNumber: r.connector_number, label: r.label })),
     });
   } catch (error) {

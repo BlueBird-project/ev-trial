@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { adminApi, useAdminAccess } from '../lib/adminApi';
+import { AdminLoginForm } from '../components/AdminLoginForm';
 import AdminNav from '../components/AdminNav';
 
 interface Mapping {
@@ -18,7 +19,7 @@ interface TemplateOption {
 }
 
 export default function EventMappingsPage() {
-  const { state } = useAdminAccess();
+  const { state, reason, login } = useAdminAccess();
   const [mappings, setMappings] = useState<Mapping[]>([]);
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [demoAvailable, setDemoAvailable] = useState(false);
@@ -104,7 +105,7 @@ export default function EventMappingsPage() {
         <AdminNav />
 
         {state === 'connecting' && <p className="text-gray-500">Connecting…</p>}
-        {state === 'denied' && <p className="text-red-700">Access not granted.</p>}
+        {state === 'denied' && <AdminLoginForm reason={reason} onLogin={login} />}
 
         {state === 'granted' && (
           <>

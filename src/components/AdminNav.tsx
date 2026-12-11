@@ -1,4 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
+import { logoutAdmin } from '../lib/adminApi';
 
 const TABS = [
   { path: '/admin/integration-monitor', label: '📡 Integration Monitor' },
@@ -11,6 +12,12 @@ const TABS = [
 
 export default function AdminNav() {
   const location = useLocation();
+
+  async function handleLogout() {
+    await logoutAdmin();
+    window.location.reload();
+  }
+
   return (
     <div className="bg-white rounded-xl shadow-md border border-gray-200 mb-6 p-2 flex flex-wrap gap-2">
       {TABS.map((tab) => (
@@ -27,6 +34,12 @@ export default function AdminNav() {
       <Link to="/admin" className="ml-auto px-3 py-2 rounded-lg text-sm font-semibold bg-gray-200 text-gray-700 hover:bg-gray-300 transition">
         ← Admin Dashboard
       </Link>
+      <button
+        onClick={handleLogout}
+        className="px-3 py-2 rounded-lg text-sm font-semibold bg-gray-200 text-gray-700 hover:bg-gray-300 transition"
+      >
+        Sign out
+      </button>
     </div>
   );
 }

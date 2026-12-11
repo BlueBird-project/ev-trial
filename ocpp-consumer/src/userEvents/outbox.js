@@ -31,7 +31,11 @@ async function getDeliverableUserEvents() {
 }
 
 async function markDelivery(id, status) {
-  await pool.query('UPDATE user_events_outbox SET status = ?, published_at = NOW() WHERE id = ?', [status, id]);
+  // published_at records a successful delivery only; failed attempts keep their previous value.
+  await pool.query(
+    "UPDATE user_events_outbox SET status = ?, published_at = IF(? LIKE 'published%', NOW(), published_at) WHERE id = ?",
+    [status, status, id]
+  );
 }
 
 module.exports = { enqueueUserEvent, getDeliverableUserEvents, markDelivery };

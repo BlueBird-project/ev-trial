@@ -28,10 +28,11 @@ async function persistEvent(pool, event) {
 
     await connection.query(
       `INSERT INTO ocpp_events_log
-        (session_ocpp_id, connector_number, event_type, transaction_id, event_ts, schema_version, raw_payload)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        (session_ocpp_id, site, connector_number, event_type, transaction_id, event_ts, schema_version, raw_payload)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         event.sessionOcppId,
+        event.site || 'plb',
         event.connectorNumber,
         event.eventType,
         String(event.transactionId),
@@ -55,12 +56,13 @@ async function persistEvent(pool, event) {
       const isDemo = Boolean(event.rawPayload && event.rawPayload.demo_marker);
       await connection.query(
         `INSERT INTO charging_sessions
-          (transaction_id, charge_point_id, connector_number, start_time, end_time, status,
+          (transaction_id, charge_point_id, site, connector_number, start_time, end_time, status,
            last_event_type, last_event_ts, raw_messages, is_demo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           String(event.transactionId),
           event.sessionOcppId,
+          event.site || 'plb',
           event.connectorNumber,
           event.eventType === 'started' ? new Date(event.timestamp) : null,
           event.eventType === 'stopped' ? new Date(event.timestamp) : null,

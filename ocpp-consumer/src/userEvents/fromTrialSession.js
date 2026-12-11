@@ -7,9 +7,9 @@ const { buildUserEventPayload } = require('./builder');
 // Builds the user_events payload from an already-linked (CONFIRMED) trial_session.
 // AUDIT FIX: `ts` must be the REAL moment the survey was submitted (survey_submitted_at,
 // set by the server in /decision or /direct-payment), NEVER the instant this packet is built.
-async function buildUserEventFromTrialSession({ transactionId, connectorNumber, trialSessionId }) {
+async function buildUserEventFromTrialSession({ site, transactionId, connectorNumber, trialSessionId }) {
   const [rows] = await pool.query(
-    `SELECT survey_submitted_at, experimental_group, identity_type, message_shown, duration_range, soc, battery_capacity
+    `SELECT survey_submitted_at, experimental_group, identity_type, message_shown, duration_range, soc, battery_capacity, site AS session_site
      FROM trial_sessions WHERE session_id = ?`,
     [trialSessionId]
   );
@@ -29,11 +29,12 @@ async function buildUserEventFromTrialSession({ transactionId, connectorNumber, 
   const flex = DURATION_TO_FLEX[row.duration_range] || 'noflex';
 
   return buildUserEventPayload({
+    site: site || row.session_site || 'plb',
     transactionId: Number(transactionId),
     connectorNumber,
     skip: isSkip,
     group: isSkip ? null : row.experimental_group,
-    identity: isSkip ? null : row.identity_type,
+    identity: isSkip || row.identity_type === 'random' ? null : row.identity_type, // 'random' = identity question not shown
     framing: isSkip ? null : row.message_shown,
     flex,
     soc: row.soc !== null && row.soc !== undefined ? Number(row.soc) : null,

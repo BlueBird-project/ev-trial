@@ -32,18 +32,30 @@ cd ev-trial
 git checkout develop
 ```
 
-## 4. Required secret: EWH MQTT sandbox password
+## 4. Required secrets
 
-This is the only secret strictly required to connect to the real OCPP event stream.
+Create every file below (none of them are committed to git) before starting the stack. Each has a
+`*.txt.example` sibling under `backend/secrets/` or `mqtt-bridge/secrets/` showing the expected
+format — copy it and fill in a real value, or generate a random one (e.g. `openssl rand -hex 32`
+for tokens, any strong unique password for the others).
 
 ```bash
-mkdir -p mqtt-bridge/secrets
+mkdir -p mqtt-bridge/secrets backend/secrets
+
+# EWH MQTT sandbox password (the only secret that must come FROM Jorit/EWH; all others below are
+# generated locally by you, the operator).
 nano mqtt-bridge/secrets/mqtt_sandbox_password.txt
-# Paste the real MQTT password provided by Jorit/EWH, a single line, no quotes, then save.
+
+# Internal infrastructure secrets (generate strong random values yourself):
+nano backend/secrets/db_root_password.txt          # MySQL root password
+nano backend/secrets/rabbitmq_password.txt          # internal RabbitMQ password (our own broker, not EWH)
+nano backend/secrets/admin_api_token.txt            # token for script/automation access to /api/admin/*
+nano backend/secrets/internal_service_token.txt     # shared secret between backend and email-notifications
+nano backend/secrets/admin_bootstrap_password.txt   # password for the FIRST admin account (see section 6.1)
 ```
 
-This file is intentionally excluded from git (`.gitignore`) and must be created manually on every
-server where the application is deployed.
+All of these are mounted as Docker Secrets (`/run/secrets/...`) — they are never baked into the
+images and never appear in `docker compose config` output or container environment listings.
 
 ## 5. Start the application
 
@@ -74,20 +86,26 @@ All services should show `Up` (and `healthy` where a health check is defined).
 
 ### 6.1 Admin access (important)
 
-By default (this base `docker-compose.yml`), `ADMIN_LOCAL_AUTO_LOGIN=false` and admin API calls
-require the `ADMIN_API_TOKEN` header (`x-admin-token`) — there is currently **no login form** in
-the browser UI to enter this token manually. This means:
+The admin panel now has a real sign-in form (username + password) — there is no more "token only,
+no browser login" limitation.
 
-- Out of the box, the admin panel (Charger Management, Integration Monitor, Email Templates, etc.)
-  is **not reachable from a normal browser** in this configuration — only scripts/API calls with
-  the token header work.
-- To use the admin panel from a browser on a real deployment, you must put it behind a trusted
-  network boundary you control (VPN, SSH tunnel, or a firewall rule limiting access to known admin
-  IPs), and only then set `ADMIN_LOCAL_AUTO_LOGIN=true` for the `backend` service in
-  `docker-compose.yml`. Do **not** set `ADMIN_LOCAL_AUTO_LOGIN=true` on a server reachable by the
-  public internet without such a boundary in place.
-- Also change `ADMIN_API_TOKEN` and `INTERNAL_SERVICE_TOKEN` (both in `docker-compose.yml`, backend
-  and email-notifications services) away from their default demo values before any real deployment.
+- The `admin_users` table starts **empty**. The first time the backend starts with an empty table,
+  it creates exactly one administrator account from `ADMIN_BOOTSTRAP_USERNAME` (plain env var,
+  default `admin`) and `ADMIN_BOOTSTRAP_PASSWORD_FILE` (the secret file from section 4). This only
+  ever happens once — it never overwrites an existing account, and if the table is already empty
+  AND the bootstrap variables are unset, there is simply no way to log in until you set them and
+  restart the backend.
+- Open `http://<your-server>:5173/admin/integration-monitor` (or any other admin page) and sign in
+  with that username/password. Sessions are HttpOnly cookies with a CSRF token checked on every
+  change you make (nothing extra to configure — the frontend handles this automatically).
+- `ADMIN_API_TOKEN` (also in section 4) remains available as a **separate** way to call
+  `/api/admin/*` from scripts/automation (header `x-admin-token`), without going through the login
+  form. Keep it secret; rotate it if you suspect it leaked.
+- `ADMIN_LOCAL_AUTO_LOGIN` must stay `false` (the default everywhere; `docker-compose.prod.yml`
+  forces it). It is an opt-in local-development shortcut only: even when enabled, it is refused for
+  any request that carries reverse-proxy headers (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, …),
+  that does not come from a private/loopback address, or whose page was not opened on `localhost`.
+  **Never set it to `true` on a server.**
 
 ## 7. Configuring the public URL used for QR codes
 
@@ -121,6 +139,20 @@ required for Let's Encrypt's automatic certificate validation). If EWH already o
 reverse proxy/TLS termination, this file can be skipped entirely — just forward HTTP traffic to
 `frontend:5173` (web app) and `/api/*` to `backend:3001`.
 
+### 8.1 Production frontend build (recommended for any real deployment)
+
+By default, `docker-compose.yml` runs the frontend as a Vite **development** server (convenient
+for local work with hot-reload, not intended for production). For a real deployment, add
+`docker-compose.prod.yml`, which builds a real `vite build` and serves it as static files via
+nginx instead:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.https.yml up -d --build
+```
+
+This replaces the dev server with nginx on port 8080 (or only reachable through Caddy, if you also
+remove its direct port publication — see the comments inside `docker-compose.prod.yml`).
+
 ## 9. Creating hotels, chargers and QR codes
 
 From the admin panel's Charger Management page:
@@ -143,21 +175,35 @@ Scan (or manually open) `{Public Base URL}/bluebird/{hash}` for any charger. You
 language selection screen and be able to go through the survey. If the charger has no connector
 assigned yet (draft) or is deactivated, a clear "not available" message is shown instead of an error.
 
-## 11. Important limitation: OCPP correlation (read before relying on multiple chargers)
+## 11. Multi-site support and correlation (read before relying on multiple chargers)
 
-The confirmed EWH MQTT contract (`bluebird/plb/charging_sessions/ocpp_manager/+`, payload
-`id: "plb_cs_c<1-4>_session"`) identifies a **connector number only**, for a single fixed site
-(`plb`) — it does not include any charge-point/station identifier. Because of this:
+As of this version, the EWH MQTT contract is site-aware: topics follow
+`bluebird/<site>/charging_sessions/ocpp_manager/<site>_cs_c<n>_session` and the outgoing
+`user_events` use `bluebird/<site>/user_events/ui/<site>_cs_c<n>_ui_event`, where `<site>` is a
+short lowercase code (e.g. `plb`, `ewh`) and `<n>` is the connector number (no fixed 1–4 cap).
+Each hotel in Charger Management now has its own site code, and the application only ever treats
+two chargers as colliding on the same connector number if they belong to the **same site** — two
+chargers at different sites can both use "connector 1" at the same time without conflict.
 
-- The application can never safely tell apart two different physical chargers that are both
-  actively using the same connector number — an incoming OCPP event for "connector 1" would be
-  indistinguishable between them.
-- The admin panel therefore blocks activating more than one charger at a time per connector number.
-  This is a limitation of the current EWH MQTT contract, not of this application's logic.
-- To support more chargers safely sharing connector numbers across different physical locations in
-  the future, the OCPP contract would need to include a charge-point/station identifier alongside
-  the connector number. This should be raised with Jorit/EWH if more than 4 physical chargers (or
-  more than one site) are planned.
+Correlation between an OCPP `started` event and a driver survey now works as follows (per Jorit,
+2026-12-09 meeting): when a `started` event arrives for a given site+connector, the system looks
+for a survey submitted for that same site+connector within the preceding 5 minutes; if one or more
+match, the most recent one is automatically pre-selected (status `suggested`), but a `user_event` is
+**never generated or sent automatically** — an administrator must manually confirm the match in the
+Integration Monitor (**Survey ↔ charging session correlations** → **Review & confirm**) before the
+`user_event` is added to the outbox. Driver email notifications (Welcome/Finished) are sent based on the
+`suggested` match and do not wait for that confirmation. If no survey matches within that window, no
+association is created and the event is left for manual review.
+
+## 12. Real publication of `user_events` to EWH
+
+The `ocpp-consumer` service can publish confirmed `user_events` automatically to EWH's real MQTT
+broker (the same sandbox used for reading OCPP events), using the EWH secret from section 4. This
+is controlled by `USER_EVENTS_REAL_PUBLISH_ENABLED` in `docker-compose.yml` (backend/ocpp-consumer
+service) and is **disabled by default**. Do not enable it without explicit confirmation from
+Jorit/EWH that the sandbox (or production) broker is ready to receive these messages — once
+enabled, every manually-confirmed correlation is published automatically, with no further
+confirmation step.
 
 ## 12. Email notifications to drivers
 
@@ -196,8 +242,8 @@ real SMTP provider.
 ## 15. Security checklist before accepting real users
 
 - [ ] `ADMIN_API_TOKEN` and `INTERNAL_SERVICE_TOKEN` changed from their default demo values.
-- [ ] Admin panel only reachable through a trusted network boundary (VPN/tunnel/firewall), not the
-      open internet, before enabling `ADMIN_LOCAL_AUTO_LOGIN=true`.
+- [ ] `ADMIN_LOCAL_AUTO_LOGIN` is `false` (default; forced by `docker-compose.prod.yml`). Check with
+      `docker exec ev_trial_backend printenv ADMIN_LOCAL_AUTO_LOGIN`.
 - [ ] MySQL/RabbitMQ ports not published beyond `127.0.0.1` unless you specifically need external
       access (already the default in this repo's `docker-compose.yml`).
 - [ ] Public Base URL set to your real domain, served over HTTPS.

@@ -1,9 +1,11 @@
 import http from 'http';
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import sanitizeHtml from 'sanitize-html';
 import { randomUUID } from 'crypto';
 import { Request, Response, NextFunction, Express } from 'express';
 import type { Pool } from 'mysql2/promise';
+import { readSecret } from './secrets';
 
 // Email template sanitization (same library and criteria as karno-mail-service, adapted:
 // no image support because we don't have our own media upload endpoint). Never allows
@@ -33,40 +35,137 @@ function sanitizeTemplateHtml(html: string): string {
 }
 
 // --- Configuration (via environment variables, no hardcoded secret values) ---
-const ADMIN_API_TOKEN = process.env.ADMIN_API_TOKEN || '';
+const ADMIN_API_TOKEN = readSecret(process.env.ADMIN_API_TOKEN, process.env.ADMIN_API_TOKEN_FILE);
 const MQTT_BRIDGE_URL = process.env.MQTT_BRIDGE_URL || 'http://mqtt-bridge:8081';
 const OCPP_CONSUMER_URL = process.env.OCPP_CONSUMER_URL || 'http://ocpp-consumer:8082';
 const EMAIL_NOTIFICATIONS_URL = process.env.EMAIL_NOTIFICATIONS_URL || 'http://email-notifications:8084';
 // Same shared secret used by the relay at /api/sessions/:id/email-notification in server.ts,
 // to call the internal write endpoints of email-notifications (registration/reconciliation).
-const INTERNAL_SERVICE_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || '';
+const INTERNAL_SERVICE_TOKEN = readSecret(process.env.INTERNAL_SERVICE_TOKEN, process.env.INTERNAL_SERVICE_TOKEN_FILE);
 const RABBITMQ_MGMT_URL = process.env.RABBITMQ_MGMT_URL || 'http://rabbitmq:15672';
 const RABBITMQ_MGMT_USER = process.env.RABBITMQ_MGMT_USER || 'guest';
-const RABBITMQ_MGMT_PASS = process.env.RABBITMQ_MGMT_PASS || 'guest';
-// Automatic local session, FOR DEVELOPMENT ONLY: disabled by default. Only enabled in
-// docker-compose.mqtt-local.yml (never in the configuration that points to the real sandbox).
+const RABBITMQ_MGMT_PASS = readSecret(process.env.RABBITMQ_MGMT_PASS, process.env.RABBITMQ_MGMT_PASS_FILE) || 'guest';
+// Automatic local session, FOR DEVELOPMENT ONLY: disabled by default and opt-in even in
+// docker-compose.mqtt-local.yml. See localAutoLoginDenialReason() for the extra request checks.
 const ADMIN_LOCAL_AUTO_LOGIN = process.env.ADMIN_LOCAL_AUTO_LOGIN === 'true';
+if (ADMIN_LOCAL_AUTO_LOGIN) {
+  console.warn(
+    '[SECURITY] ADMIN_LOCAL_AUTO_LOGIN=true: admin sessions are granted without a password to browsers on this same machine. Local development only.'
+  );
+}
 const SESSION_COOKIE_NAME = 'integration_monitor_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 horas
 
 // --- In-memory local sessions: never contain or derive from ADMIN_API_TOKEN. ---
-const localSessions = new Map<string, number>(); // sessionId -> expiresAt
+// Each session now also carries a CSRF token (Phase 4, Jorit 2026-12-09): the session cookie
+// itself is HttpOnly (never readable by JS, so it can't be exfiltrated by XSS), but that alone
+// does not stop a malicious site from making the browser issue cross-site POST/PUT/DELETE
+// requests using the cookie automatically. The CSRF token is returned once in the LOGIN response
+// body (readable by our own frontend JS) and must be echoed back as the `X-CSRF-Token` header on
+// every mutating admin request; a cross-site attacker has no way to read that response, so it
+// cannot forge the header. GET/HEAD/OPTIONS requests are exempt (no state change).
+interface AdminSession {
+  expiresAt: number;
+  csrfToken: string;
+}
+const localSessions = new Map<string, AdminSession>(); // sessionId -> session
 
-function createLocalSession(): string {
+function createLocalSession(): { sessionId: string; csrfToken: string } {
   const sessionId = crypto.randomBytes(32).toString('hex');
-  localSessions.set(sessionId, Date.now() + SESSION_TTL_MS);
-  return sessionId;
+  const csrfToken = crypto.randomBytes(32).toString('hex');
+  localSessions.set(sessionId, { expiresAt: Date.now() + SESSION_TTL_MS, csrfToken });
+  return { sessionId, csrfToken };
+}
+
+function getValidLocalSession(sessionId: string | undefined): AdminSession | null {
+  if (!sessionId) return null;
+  const session = localSessions.get(sessionId);
+  if (!session) return null;
+  if (session.expiresAt < Date.now()) {
+    localSessions.delete(sessionId);
+    return null;
+  }
+  return session;
 }
 
 function isValidLocalSession(sessionId: string | undefined): boolean {
-  if (!sessionId) return false;
-  const expiresAt = localSessions.get(sessionId);
-  if (!expiresAt) return false;
-  if (expiresAt < Date.now()) {
-    localSessions.delete(sessionId);
+  return getValidLocalSession(sessionId) !== null;
+}
+
+function destroyLocalSession(sessionId: string | undefined) {
+  if (sessionId) localSessions.delete(sessionId);
+}
+
+// --- Login rate limiting (Phase 4): in-memory, keyed by IP+username, independent sliding window. ---
+const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const MAX_LOGIN_ATTEMPTS_PER_WINDOW = Number(process.env.MAX_ADMIN_LOGIN_ATTEMPTS_PER_15MIN || 5);
+const loginAttempts = new Map<string, number[]>();
+
+function withinLoginRateLimit(key: string): boolean {
+  const now = Date.now();
+  const attempts = (loginAttempts.get(key) || []).filter((t) => now - t < LOGIN_RATE_LIMIT_WINDOW_MS);
+  if (attempts.length >= MAX_LOGIN_ATTEMPTS_PER_WINDOW) {
+    loginAttempts.set(key, attempts);
     return false;
   }
+  attempts.push(now);
+  loginAttempts.set(key, attempts);
   return true;
+}
+
+function clearLoginRateLimit(key: string) {
+  loginAttempts.delete(key);
+}
+
+// --- One-time administrator bootstrap (Phase 4) ---
+// Creates exactly one admin_users row the FIRST time the table is empty, using
+// ADMIN_BOOTSTRAP_USERNAME/ADMIN_BOOTSTRAP_PASSWORD (environment variables/Docker secrets only —
+// never hardcoded, never defaulted). If the table already has at least one user, this is a no-op:
+// it never overwrites an existing account. If the table is empty and the bootstrap variables are
+// not set, the admin panel simply has no way to log in yet until an operator sets them and
+// restarts the backend once — there is NO fallback "default" account.
+const BOOTSTRAP_MAX_ATTEMPTS = 60;
+const BOOTSTRAP_RETRY_MS = 5000;
+
+export async function bootstrapAdminUserIfNeeded(pool: Pool, attempt = 1): Promise<void> {
+  try {
+    const [rows]: any = await pool.query('SELECT COUNT(*) AS cnt FROM admin_users');
+    if (rows[0].cnt > 0) return;
+
+    const username = process.env.ADMIN_BOOTSTRAP_USERNAME;
+    let password = process.env.ADMIN_BOOTSTRAP_PASSWORD;
+    // Docker Secrets-friendly alternative: a file path (e.g. /run/secrets/admin_bootstrap_password)
+    // takes precedence over the plain env var when both are set.
+    const passwordFile = process.env.ADMIN_BOOTSTRAP_PASSWORD_FILE;
+    if (passwordFile) {
+      try {
+        const fs = require('fs');
+        const content = fs.readFileSync(passwordFile, 'utf8').trim();
+        if (content) password = content;
+      } catch {
+        // File not present/readable: fall back to ADMIN_BOOTSTRAP_PASSWORD (if any) or none.
+      }
+    }
+    if (!username || !password) {
+      console.log('No admin_users exist yet and ADMIN_BOOTSTRAP_USERNAME/ADMIN_BOOTSTRAP_PASSWORD(_FILE) are not set: admin login is not yet possible.');
+      return;
+    }
+    if (password.length < 12) {
+      console.error('ADMIN_BOOTSTRAP_PASSWORD is too short (minimum 12 characters); refusing to create the bootstrap admin account.');
+      return;
+    }
+    const passwordHash = await bcrypt.hash(password, 12);
+    await pool.query('INSERT INTO admin_users (username, password_hash) VALUES (?, ?)', [username.trim(), passwordHash]);
+    console.log(`Bootstrap admin account created for username "${username.trim()}". Change/rotate this password after first login if needed.`);
+  } catch (error: any) {
+    // On a fresh install MySQL may still be running its init scripts (admin_users not created yet).
+    if (attempt < BOOTSTRAP_MAX_ATTEMPTS) {
+      console.warn(`Admin bootstrap: database not ready (${error?.code || error?.message}); retry ${attempt}/${BOOTSTRAP_MAX_ATTEMPTS - 1} in ${BOOTSTRAP_RETRY_MS / 1000}s`);
+      setTimeout(() => bootstrapAdminUserIfNeeded(pool, attempt + 1), BOOTSTRAP_RETRY_MS);
+      return;
+    }
+    console.error('Error during admin bootstrap (giving up):', error);
+  }
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
@@ -95,13 +194,47 @@ function isPrivateNetworkAddress(address: string | undefined): boolean {
   return false;
 }
 
+// Any reverse proxy (nginx.prod.conf, Caddy, cloud load balancers) adds at least one of these, and
+// behind a proxy the TCP peer is always a private address, so its presence must deny auto-login.
+const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded', 'via'];
+const LOCAL_BROWSER_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function localAutoLoginDenialReason(req: Request): string | null {
+  if (!ADMIN_LOCAL_AUTO_LOGIN) return 'ADMIN_LOCAL_AUTO_LOGIN is not enabled in this environment';
+  if (PROXY_HEADERS.some((h) => req.headers[h] !== undefined)) return 'Request arrived through a proxy';
+  if (!isPrivateNetworkAddress(req.socket.remoteAddress)) return 'Origin not recognized as a private/local network';
+  // The page itself must be opened on this machine (not via a LAN IP from another device).
+  let pageHost = '';
+  try {
+    const source = req.headers.origin || req.headers.referer;
+    pageHost = source ? new URL(String(source)).hostname : '';
+  } catch {
+    pageHost = '';
+  }
+  if (!LOCAL_BROWSER_HOSTS.has(pageHost)) return 'Page not opened from localhost';
+  return null;
+}
+
 // --- Access control: all /api/admin/* routes require a VALID admin token
-// or a local session previously granted by /api/admin/bootstrap. ---
+// or a local session previously granted by /api/admin/bootstrap or /api/admin/login. ---
 // There is no "factory default" value: if ADMIN_API_TOKEN is not configured AND there is no
 // active local session, the routes remain disabled/protected instead of accepting any request.
+// CSRF (Phase 4): for session-cookie-authenticated requests, any mutating method (anything other
+// than GET/HEAD/OPTIONS) must also present a matching `X-CSRF-Token` header. Token-authenticated
+// requests (X-Admin-Token, used by scripts) are exempt — they never rely on an ambient cookie, so
+// there is no CSRF risk for them.
 export function requireAdminToken(req: Request, res: Response, next: NextFunction) {
   const cookies = parseCookies(req.headers.cookie);
-  if (isValidLocalSession(cookies[SESSION_COOKIE_NAME])) {
+  const session = getValidLocalSession(cookies[SESSION_COOKIE_NAME]);
+  if (session) {
+    const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+    if (isMutating) {
+      const providedCsrf = req.header('x-csrf-token');
+      if (!providedCsrf || providedCsrf !== session.csrfToken) {
+        res.status(403).json({ error: 'Missing or invalid CSRF token' });
+        return;
+      }
+    }
     next();
     return;
   }
@@ -270,23 +403,91 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
   // This is exclusively for local development; in any other case it grants nothing and the rest
   // of the routes keep requiring the admin token as before.
   router.get('/api/admin/bootstrap', (req: Request, res: Response) => {
-    if (!ADMIN_LOCAL_AUTO_LOGIN) {
-      res.status(403).json({ granted: false, reason: 'ADMIN_LOCAL_AUTO_LOGIN is not enabled in this environment' });
-      return;
-    }
-    const remoteAddress = req.socket.remoteAddress;
-    if (!isPrivateNetworkAddress(remoteAddress)) {
-      res.status(403).json({ granted: false, reason: 'Origin not recognized as a private/local network' });
+    const denial = localAutoLoginDenialReason(req);
+    if (denial) {
+      res.status(403).json({ granted: false, reason: denial });
       return;
     }
 
-    const sessionId = createLocalSession();
+    const { sessionId, csrfToken } = createLocalSession();
     res.cookie(SESSION_COOKIE_NAME, sessionId, {
       httpOnly: true,
       sameSite: 'lax',
       maxAge: SESSION_TTL_MS,
     });
-    res.json({ granted: true, expiresInMs: SESSION_TTL_MS });
+    res.json({ granted: true, expiresInMs: SESSION_TTL_MS, csrfToken });
+  });
+
+  // --- Real administrator login (Phase 4, Jorit 2026-12-09) ---
+  // Rate-limited per IP+username to slow down credential-stuffing/brute-force attempts. Generic
+  // error message on failure (never reveals whether the username exists or the password was wrong).
+  router.post('/api/admin/login', async (req: Request, res: Response) => {
+    try {
+      const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!username || !password) {
+        res.status(400).json({ error: 'Username and password are required' });
+        return;
+      }
+
+      const ip = req.ip || 'unknown';
+      const rateLimitKey = `${ip}:${username.toLowerCase()}`;
+      if (!withinLoginRateLimit(rateLimitKey)) {
+        res.status(429).json({ error: 'Too many login attempts. Please wait a few minutes and try again.' });
+        return;
+      }
+
+      const [rows]: any = await pool.query('SELECT id, password_hash FROM admin_users WHERE username = ? LIMIT 1', [
+        username,
+      ]);
+      const genericError = () => res.status(401).json({ error: 'Invalid username or password' });
+
+      if (rows.length === 0) {
+        // Still run a bcrypt compare against a dummy hash so the response time doesn't leak
+        // whether the username exists (basic timing-attack mitigation).
+        await bcrypt.compare(password, '$2a$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinval');
+        genericError();
+        return;
+      }
+
+      const matches = await bcrypt.compare(password, rows[0].password_hash);
+      if (!matches) {
+        genericError();
+        return;
+      }
+
+      clearLoginRateLimit(rateLimitKey);
+      await pool.query('UPDATE admin_users SET last_login_at = NOW() WHERE id = ?', [rows[0].id]);
+
+      const { sessionId, csrfToken } = createLocalSession();
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: req.secure || req.header('x-forwarded-proto') === 'https',
+        maxAge: SESSION_TTL_MS,
+      });
+      res.json({ granted: true, expiresInMs: SESSION_TTL_MS, csrfToken, username });
+    } catch (error) {
+      console.error('Error during admin login:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  router.post('/api/admin/logout', (req: Request, res: Response) => {
+    const cookies = parseCookies(req.headers.cookie);
+    destroyLocalSession(cookies[SESSION_COOKIE_NAME]);
+    res.clearCookie(SESSION_COOKIE_NAME);
+    res.json({ status: 'success' });
+  });
+
+  // Lets each admin page resume an existing cookie session (and recover its CSRF token) on navigation.
+  router.get('/api/admin/session', (req: Request, res: Response) => {
+    const session = getValidLocalSession(parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME]);
+    if (!session) {
+      res.status(401).json({ granted: false });
+      return;
+    }
+    res.json({ granted: true, csrfToken: session.csrfToken });
   });
 
   router.get('/api/admin/status', requireAdminToken, async (_req: Request, res: Response) => {
@@ -705,8 +906,9 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
 
   router.post('/api/admin/demo/simulate', requireAdminToken, async (req: Request, res: Response) => {
     try {
-      const { connector, eventType, repeat, demoRunId, issueCode } = req.body;
+      const { site, connector, eventType, repeat, demoRunId, issueCode } = req.body;
       const result = await httpPostJson(`${OCPP_CONSUMER_URL}/admin/demo/simulate`, {
+        site,
         connector,
         eventType,
         repeat: Boolean(repeat),
@@ -788,13 +990,13 @@ export function registerAdminRoutes(app: Express, pool: Pool) {
         const [status, events, correlations, userEvents, emailNotificationsRecent] = await Promise.all([
           getAggregatedStatus(pool),
           pool.query(
-            `SELECT id, session_ocpp_id, connector_number, event_type, transaction_id, event_ts,
+            `SELECT id, site, session_ocpp_id, connector_number, event_type, transaction_id, event_ts,
                     JSON_UNQUOTE(JSON_EXTRACT(raw_payload, '$.issue')) AS issue_code,
                     JSON_EXTRACT(raw_payload, '$.demo_marker') IS NOT NULL AS is_demo
              FROM ocpp_events_log ORDER BY id DESC LIMIT 50`
           ),
           pool.query(
-            `SELECT id, trial_session_id, transaction_id, charger_number, link_status, candidate_count, confirmed_by, confirmed_at
+            `SELECT id, site, trial_session_id, transaction_id, charger_number, link_status, candidate_count, confirmed_by, confirmed_at
              FROM charging_session_links ORDER BY id DESC LIMIT 50`
           ),
           pool.query(

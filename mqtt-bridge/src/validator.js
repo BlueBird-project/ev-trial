@@ -1,8 +1,11 @@
 // Structural validation according to EWH's onboarding MQTT contract:
-// { v, id: "plb_cs_c<1-4>_session", ts (ISO 8601 UTC), event: started|stopped|issue, transaction_id, reason?, issue?, info? }
+// { v, id: "<site>_cs_c<n>_session", ts (ISO 8601 UTC), event: started|stopped|issue, transaction_id, reason?, issue?, info? }
+// Multi-site (Jorit, 2026-12-09 meeting): `<site>` is a free label ('plb' today, 'ewh' upcoming),
+// and `<n>` is no longer capped at 1-4 — connector numbers are only unique WITHIN a site, so a
+// bare number here is meaningless without the site it came with.
 const REQUIRED_FIELDS = ['v', 'id', 'ts', 'event', 'transaction_id'];
 const VALID_EVENTS = ['started', 'stopped', 'issue'];
-const CONNECTOR_SESSION_ID_REGEX = /^plb_cs_c([1-4])_session$/;
+const CONNECTOR_SESSION_ID_REGEX = /^([a-z0-9]+)_cs_c(\d+)_session$/;
 
 function validatePayload(rawMessage) {
   let parsed;
@@ -40,7 +43,8 @@ function validatePayload(rawMessage) {
     valid: true,
     schemaVersion: parsed.v,
     sessionId: parsed.id,
-    connectorNumber: connectorMatch ? Number(connectorMatch[1]) : null,
+    site: connectorMatch ? connectorMatch[1] : null,
+    connectorNumber: connectorMatch ? Number(connectorMatch[2]) : null,
     eventType: parsed.event,
     transactionId: parsed.transaction_id,
     timestamp: parsed.ts,

@@ -4,7 +4,7 @@ services:
     container_name: ev_trial_mysql
     restart: always
     environment:
-      MYSQL_ROOT_PASSWORD: rootpassword123
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
       MYSQL_DATABASE: ev_trial_demo
     # Only accessible from the machine itself (127.0.0.1): MySQL must never be exposed to the
     # network if this compose file runs on a shared/externally accessible server.
@@ -26,8 +26,13 @@ services:
       - ./backend/migrations/007_charger_management.sql:/docker-entrypoint-initdb.d/008_charger_management.sql
       - ./backend/migrations/008_clarify_ocpp_identifiers.sql:/docker-entrypoint-initdb.d/009_clarify_ocpp_identifiers.sql
       - ./backend/migrations/009_app_settings.sql:/docker-entrypoint-initdb.d/010_app_settings.sql
+      - ./backend/migrations/010_multi_site.sql:/docker-entrypoint-initdb.d/011_multi_site.sql
+      - ./backend/migrations/011_admin_auth.sql:/docker-entrypoint-initdb.d/012_admin_auth.sql
+    secrets:
+      - db_root_password
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      # TCP (127.0.0.1), not the socket: during first-run init MySQL listens only on the socket.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -39,13 +44,20 @@ services:
     container_name: ev_trial_rabbitmq
     restart: always
     environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
+      RABBITMQ_DEFAULT_USER: appuser
+    # The official image's docker-entrypoint.sh now hard-refuses to start when
+    # RABBITMQ_DEFAULT_PASS_FILE is set (treated as a deprecated variable, not just a warning).
+    # Read the Docker Secret into RABBITMQ_DEFAULT_PASS ourselves before handing off to the
+    # original entrypoint, so the secret still never appears in `docker-compose.yml`/plain env.
+    entrypoint: ["sh", "-c", "export RABBITMQ_DEFAULT_PASS=\"$$(cat /run/secrets/rabbitmq_password)\" && exec docker-entrypoint.sh \"$$@\"", "--"]
+    command: ["rabbitmq-server"]
     # Only accessible from the machine itself (127.0.0.1): same as MySQL, must never be
     # exposed to the network on a shared server.
     ports:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
+    secrets:
+      - rabbitmq_password
     healthcheck:
       test: rabbitmq-diagnostics -q ping
       interval: 10s
@@ -63,27 +75,33 @@ services:
     environment:
       DB_HOST: db
       DB_USER: root
-      DB_PASSWORD: rootpassword123
+      DB_PASSWORD_FILE: /run/secrets/db_root_password
       DB_NAME: ev_trial_demo
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      RABBITMQ_USER: appuser
+      RABBITMQ_PASSWORD_FILE: /run/secrets/rabbitmq_password
+      RABBITMQ_HOST: rabbitmq
       NODE_ENV: production
       PORT: 3001
-      # Integration Monitor (Admin Dashboard): token required for /api/admin/*.
-      # ONLY valid for local development/demo; change or remove before any shared use.
-      ADMIN_API_TOKEN: local-dev-admin-token-change-me
+      # Integration Monitor (Admin Dashboard): token required for /api/admin/* script/automation
+      # access (bypasses the username/password login). Change/rotate via backend/secrets/admin_api_token.txt.
+      ADMIN_API_TOKEN_FILE: /run/secrets/admin_api_token
       # Automatic local session (no manual token): disabled here on purpose. Only enabled
       # in docker-compose.mqtt-local.yml, never in this configuration which points to the real sandbox.
       ADMIN_LOCAL_AUTO_LOGIN: "false"
+      # One-time administrator bootstrap (Phase 4, Jorit 2026-12-09): only used the first time
+      # admin_users is empty; never overwrites an existing account. Rotate/remove the secret
+      # file after the first successful login if desired.
+      ADMIN_BOOTSTRAP_USERNAME: admin
+      ADMIN_BOOTSTRAP_PASSWORD_FILE: /run/secrets/admin_bootstrap_password
       MQTT_BRIDGE_URL: http://mqtt-bridge:8081
       OCPP_CONSUMER_URL: http://ocpp-consumer:8082
       RABBITMQ_MGMT_URL: http://rabbitmq:15672
-      RABBITMQ_MGMT_USER: guest
-      RABBITMQ_MGMT_PASS: guest
+      RABBITMQ_MGMT_USER: appuser
+      RABBITMQ_MGMT_PASS_FILE: /run/secrets/rabbitmq_password
       # Optional email capture relay (never persisted): the backend forwards to the
       # decoupled email-notifications service, authenticated with a shared secret for internal network use only.
       EMAIL_NOTIFICATIONS_URL: http://email-notifications:8084
-      # ONLY valid for local development/demo; change before any shared use.
-      INTERNAL_SERVICE_TOKEN: local-dev-internal-token-change-me
+      INTERNAL_SERVICE_TOKEN_FILE: /run/secrets/internal_service_token
       # Anti-abuse on the public contact registration endpoint (dynamic recipients).
       MAX_EMAIL_REGISTRATIONS_PER_IP_PER_MINUTE: 5
       MAX_EMAIL_REGISTRATIONS_GLOBAL_PER_MINUTE: 30
@@ -94,6 +112,12 @@ services:
       PUBLIC_BASE_URL: http://localhost:5173
     ports:
       - "3001:3001"
+    secrets:
+      - db_root_password
+      - rabbitmq_password
+      - admin_api_token
+      - admin_bootstrap_password
+      - internal_service_token
     depends_on:
       db:
         condition: service_healthy
@@ -109,12 +133,17 @@ services:
     container_name: ev_trial_consumer
     restart: always
     environment:
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      RABBITMQ_USER: appuser
+      RABBITMQ_PASSWORD_FILE: /run/secrets/rabbitmq_password
+      RABBITMQ_HOST: rabbitmq
       MYSQL_HOST: db
       MYSQL_USER: root
-      MYSQL_PASSWORD: rootpassword123
+      MYSQL_PASSWORD_FILE: /run/secrets/db_root_password
       MYSQL_DATABASE: ev_trial_demo
       QUEUE_NAME: eventos_carga
+    secrets:
+      - db_root_password
+      - rabbitmq_password
     depends_on:
       db:
         condition: service_healthy
@@ -156,11 +185,16 @@ services:
       MQTT_PROTOCOL_VERSION: 4
       MQTT_USERNAME: ui
       MQTT_PASSWORD_FILE: /run/secrets/mqtt_sandbox_password
-      MQTT_TOPIC_SUBSCRIBE: bluebird/plb/charging_sessions/ocpp_manager/+
+      # Multi-site (Jorit, 2026-12-09 meeting): `+` wildcards the site segment too, so both the
+      # current 'plb' site and the upcoming 'ewh' site (and any future site) are received without
+      # needing a config change or restart when EWH adds a new site.
+      MQTT_TOPIC_SUBSCRIBE: bluebird/+/charging_sessions/ocpp_manager/+
       MQTT_QOS: 1
       MQTT_MIN_TLS_VERSION: TLSv1.2
       MQTT_HEALTH_FILE: /tmp/mqtt-bridge-healthy
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      RABBITMQ_USER: appuser
+      RABBITMQ_PASSWORD_FILE: /run/secrets/rabbitmq_password
+      RABBITMQ_HOST: rabbitmq
       OCPP_EVENTS_QUEUE: ocpp_manager_events
       # Fanout: the same event is also forwarded to email-notifications (see OCPP_NOTIFICATIONS_QUEUE).
       OCPP_EVENTS_EXCHANGE: ocpp_manager_events_fanout
@@ -169,6 +203,7 @@ services:
       NODE_ENV: production
     secrets:
       - mqtt_sandbox_password
+      - rabbitmq_password
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -183,15 +218,26 @@ services:
     container_name: ev_trial_ocpp_consumer
     restart: unless-stopped
     environment:
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      RABBITMQ_USER: appuser
+      RABBITMQ_PASSWORD_FILE: /run/secrets/rabbitmq_password
+      RABBITMQ_HOST: rabbitmq
       OCPP_EVENTS_QUEUE: ocpp_manager_events
       DB_HOST: db
       DB_USER: root
-      DB_PASSWORD: rootpassword123
+      DB_PASSWORD_FILE: /run/secrets/db_root_password
       DB_NAME: ev_trial_demo
       # Phase 4 (user_events): disabled by default; only for manual tests against mosquitto-local.
       USER_EVENTS_ALLOW_PUBLISH: "false"
       USER_EVENTS_MQTT_URL: mqtt://mosquitto-local:1883
+      # Phase 1 (2026-12-09, Jorit): AUTOMATIC publication of confirmed user_events to the REAL EWH
+      # broker. Disabled by default — do not publish to EWH's real broker without explicit approval.
+      # The same MQTT secret as mqtt-bridge is reused (same EWH account/user 'ui'), mounted below.
+      USER_EVENTS_REAL_PUBLISH_ENABLED: "false"
+      USER_EVENTS_MQTT_HOST: sndbx.ewhindelang.de
+      USER_EVENTS_MQTT_PORT: 8883
+      USER_EVENTS_MQTT_USERNAME: ui
+      USER_EVENTS_MQTT_PASSWORD_FILE: /run/secrets/mqtt_sandbox_password
+      USER_EVENTS_REAL_PUBLISH_INTERVAL_MS: 10000
       # Phase 6 (notifications, PREVIOUS module): dry-run, never connects to ocpp-consumer.js (code
       # dead since the 2026-11-23 meeting). Superseded by the email-notifications service
       # (below), which is the only one that sends real emails. Left configured for compatibility.
@@ -208,6 +254,10 @@ services:
       # Demo controls disabled by default; only explicitly enabled for a local demonstration.
       DEMO_CONTROLS_ENABLED: "false"
       DEMO_MQTT_URL: mqtt://mosquitto-local:1883
+    secrets:
+      - mqtt_sandbox_password
+      - db_root_password
+      - rabbitmq_password
     depends_on:
       db:
         condition: service_healthy
@@ -226,12 +276,14 @@ services:
     container_name: ev_trial_email_notifications
     restart: unless-stopped
     environment:
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      RABBITMQ_USER: appuser
+      RABBITMQ_PASSWORD_FILE: /run/secrets/rabbitmq_password
+      RABBITMQ_HOST: rabbitmq
       OCPP_EVENTS_EXCHANGE: ocpp_manager_events_fanout
       OCPP_NOTIFICATIONS_QUEUE: ocpp_manager_events_notifications
       DB_HOST: db
       DB_USER: root
-      DB_PASSWORD: rootpassword123
+      DB_PASSWORD_FILE: /run/secrets/db_root_password
       DB_NAME: ev_trial_demo
       # --- Email mode (Priority 3): this base configuration represents 'ewh_production' ---
       # (no Mailpit, no simulators). With no SMTP configured, EMAIL_DRY_RUN=true prevents any
@@ -253,14 +305,17 @@ services:
       MAX_REAL_SENDS_PER_HOUR: 20
       MAX_CONTACT_REGISTRATIONS_PER_MINUTE: 30
       INTERNAL_PORT: 8084
-      # ONLY valid for local development/demo; must match the backend's token.
-      INTERNAL_SERVICE_TOKEN: local-dev-internal-token-change-me
+      INTERNAL_SERVICE_TOKEN_FILE: /run/secrets/internal_service_token
       # Empty issue code allowlist: Jorit/Mona must confirm the definitive codes.
       ISSUE_CODE_ALLOWLIST: "[]"
       ISSUE_TEST_CODES_ENABLED: "false"
       # Conservative TTLs for development ONLY; final maximum policy pending EWH approval.
       PENDING_CONTACT_TTL_MINUTES: 180
       ACTIVE_SESSION_TTL_MINUTES: 720
+    secrets:
+      - db_root_password
+      - rabbitmq_password
+      - internal_service_token
     depends_on:
       db:
         condition: service_healthy
@@ -276,6 +331,16 @@ volumes:
 secrets:
   mqtt_sandbox_password:
     file: ./mqtt-bridge/secrets/mqtt_sandbox_password.txt
+  db_root_password:
+    file: ./backend/secrets/db_root_password.txt
+  rabbitmq_password:
+    file: ./backend/secrets/rabbitmq_password.txt
+  admin_api_token:
+    file: ./backend/secrets/admin_api_token.txt
+  internal_service_token:
+    file: ./backend/secrets/internal_service_token.txt
+  admin_bootstrap_password:
+    file: ./backend/secrets/admin_bootstrap_password.txt
 
 networks:
   ev-network:

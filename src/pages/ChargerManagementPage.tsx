@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { adminApi, useAdminAccess } from '../lib/adminApi';
+import { AdminLoginForm } from '../components/AdminLoginForm';
 import AdminNav from '../components/AdminNav';
 import { API_URL } from '../lib/api';
 
@@ -13,6 +14,7 @@ interface Charger {
   id: string;
   hotelId: string;
   hotelName: string;
+  siteCode: string;
   name: string;
   publicHash: string;
   publicUrl: string;
@@ -27,6 +29,7 @@ interface Charger {
 interface Hotel {
   id: string;
   name: string;
+  site_code: string;
   is_demo: 0 | 1;
   charger_count: number;
 }
@@ -36,18 +39,20 @@ interface ConnectorUsageEntry {
   chargerId: string;
   chargerName: string;
   hotelName: string;
+  siteCode: string;
 }
 
 const emptyConnectorDraft = (): ConnectorRow => ({ connectorNumber: 1, label: '' });
 
 export default function ChargerManagementPage() {
-  const { state } = useAdminAccess();
+  const { state, reason, login } = useAdminAccess();
   const [hotels, setHotels] = useState<Hotel[]>([]);
   const [chargers, setChargers] = useState<Charger[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
 
   const [newHotelName, setNewHotelName] = useState('');
+  const [newHotelSite, setNewHotelSite] = useState('plb');
 
   const [showNewCharger, setShowNewCharger] = useState(false);
   const [newHotelId, setNewHotelId] = useState('');
@@ -118,7 +123,7 @@ export default function ChargerManagementPage() {
       return;
     }
     try {
-      await adminApi.post('/admin/hotels', { name: newHotelName.trim() });
+      await adminApi.post('/admin/hotels', { name: newHotelName.trim(), siteCode: newHotelSite.trim().toLowerCase() });
       setNewHotelName('');
       setMessage('Hotel created.');
       await loadAll();
@@ -260,7 +265,7 @@ export default function ChargerManagementPage() {
         <AdminNav />
 
         {state === 'connecting' && <p className="text-gray-500">Connecting…</p>}
-        {state === 'denied' && <p className="text-red-700">Access not granted.</p>}
+        {state === 'denied' && <AdminLoginForm reason={reason} onLogin={login} />}
 
         {state === 'granted' && (
           <>
@@ -315,6 +320,13 @@ export default function ChargerManagementPage() {
                     placeholder="New hotel name"
                     className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm"
                   />
+                  <input
+                    value={newHotelSite}
+                    onChange={(e) => setNewHotelSite(e.target.value)}
+                    placeholder="site"
+                    title="Site code (e.g. plb, ewh) — used in MQTT topics; connector numbers only need to be unique within a site"
+                    className="w-20 border border-gray-300 rounded-lg px-2 py-2 text-sm font-mono"
+                  />
                   <button onClick={handleCreateHotel} className="px-3 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700">
                     + Add
                   </button>
@@ -322,7 +334,9 @@ export default function ChargerManagementPage() {
                 <ul className="space-y-1 text-sm">
                   {hotels.map((h) => (
                     <li key={h.id} className="flex justify-between text-gray-700">
-                      <span>{h.name}</span>
+                      <span>
+                        {h.name} <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">{h.site_code}</span>
+                      </span>
                       <span className="text-gray-400">{h.charger_count} charger(s)</span>
                     </li>
                   ))}
@@ -347,7 +361,7 @@ export default function ChargerManagementPage() {
                       <option value="">-- choose hotel --</option>
                       {hotels.map((h) => (
                         <option key={h.id} value={h.id}>
-                          {h.name}
+                          {h.name} ({h.site_code})
                         </option>
                       ))}
                     </select>
@@ -371,7 +385,7 @@ export default function ChargerManagementPage() {
                       </p>
                       {connectorUsage.length > 0 ? (
                         <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
-                          Currently in use: {connectorUsage.map((u) => `${u.connectorNumber} (${u.chargerName})`).join(', ')}
+                          Currently in use: {connectorUsage.map((u) => `${u.siteCode}/C${u.connectorNumber} (${u.chargerName})`).join(', ')}
                         </p>
                       ) : (
                         <p className="text-xs text-gray-400">No connector numbers are currently in use.</p>
@@ -423,7 +437,9 @@ export default function ChargerManagementPage() {
                     if (list.length === 0) return null;
                     return (
                       <div key={h.id}>
-                        <p className="text-xs font-bold text-gray-500 uppercase mb-1">{h.name}</p>
+                        <p className="text-xs font-bold text-gray-500 uppercase mb-1">
+                          {h.name} · {h.site_code}
+                        </p>
                         <ul className="space-y-1">
                           {list.map((c) => (
                             <li key={c.id}>
@@ -465,7 +481,9 @@ export default function ChargerManagementPage() {
                 <div className="bg-white rounded-xl shadow-md border border-gray-200 p-6 space-y-5">
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="text-sm text-gray-500">{selected.hotelName}</p>
+                      <p className="text-sm text-gray-500">
+                        {selected.hotelName} · site <span className="font-mono">{selected.siteCode}</span>
+                      </p>
                       <h2 className="text-2xl font-bold text-gray-900">{selected.name}</h2>
                     </div>
                     <div className="flex gap-2 items-center">
@@ -509,11 +527,11 @@ export default function ChargerManagementPage() {
                       <div>
                         <label className="text-xs font-semibold text-gray-500 uppercase">Connectors</label>
                         <p className="text-xs text-gray-400 mt-1">Remove all connectors to turn this charger back into a draft (no OCPP mapping).</p>
-                        {connectorUsage.filter((u) => u.chargerId !== selected.id).length > 0 && (
+                        {connectorUsage.filter((u) => u.chargerId !== selected.id && u.siteCode === selected.siteCode).length > 0 && (
                           <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
-                            Used by other chargers:{' '}
+                            Used by other chargers on this site:{' '}
                             {connectorUsage
-                              .filter((u) => u.chargerId !== selected.id)
+                              .filter((u) => u.chargerId !== selected.id && u.siteCode === selected.siteCode)
                               .map((u) => `${u.connectorNumber} (${u.chargerName})`)
                               .join(', ')}
                           </p>

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { adminApi, adminEventsStreamUrl, requestLocalBootstrap } from '../lib/adminApi';
+import { adminApi, adminEventsStreamUrl, requestLocalBootstrap, loginAdmin } from '../lib/adminApi';
 import AdminNav from '../components/AdminNav';
+import { AdminLoginForm } from '../components/AdminLoginForm';
 
 type Environment = 'offline' | 'ewh_sandbox' | 'local_demo' | 'local_restricted';
 
@@ -59,11 +60,13 @@ interface EmailNotificationEntry {
 
 interface CorrelationLink {
   id: number;
+  site?: string;
   trial_session_id: string | null;
   transaction_id: string;
   charger_number: number;
   link_status: 'suggested' | 'ambiguous' | 'confirmed' | 'rejected';
   candidate_count: number;
+  confirmed_by?: string | null;
 }
 
 interface CorrelationCandidate {
@@ -83,6 +86,7 @@ interface AggregatedStatus {
 
 interface OcppEventRow {
   id: number;
+  site?: string;
   session_ocpp_id: string;
   connector_number: number | null;
   event_type: string;
@@ -203,6 +207,7 @@ export default function IntegrationMonitorPage() {
   const [lastSnapshotAt, setLastSnapshotAt] = useState<string>('');
 
   const [demoConnector, setDemoConnector] = useState(1);
+  const [demoSite, setDemoSite] = useState('plb');
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoMessage, setDemoMessage] = useState('');
   const [demoIssueCode, setDemoIssueCode] = useState('TEST_CONNECTOR_FAULT');
@@ -263,7 +268,7 @@ export default function IntegrationMonitorPage() {
         connectStream();
       } else {
         setBootstrapState('denied');
-        setBootstrapReason(result.reason || 'Access not granted');
+        setBootstrapReason(result.reason || '');
       }
     }
 
@@ -274,6 +279,15 @@ export default function IntegrationMonitorPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function handleLogin(username: string, password: string) {
+    const result = await loginAdmin(username, password);
+    if (result.ok) {
+      setBootstrapState('granted');
+      connectStream();
+    }
+    return result;
+  }
 
   async function runDemoAction(action: () => Promise<unknown>, successMsg: string) {
     setDemoBusy(true);
@@ -295,9 +309,11 @@ export default function IntegrationMonitorPage() {
     setResolveMessage('');
     setResolvePick('');
     setResolveCandidates([]);
+    setTimeout(() => document.getElementById('resolve-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
 
     const link = correlationLinks.find((l) => l.transaction_id === transactionId);
-    if (link?.link_status === 'ambiguous') {
+    if (link?.link_status === 'ambiguous' || link?.link_status === 'suggested') {
+      if (link.link_status === 'suggested' && link.trial_session_id) setResolvePick(link.trial_session_id);
       try {
         const r = await adminApi.get('/admin/correlations');
         setResolveCandidates((r.data.candidates || []).filter((c: CorrelationCandidate) => c.transaction_id === transactionId));
@@ -319,7 +335,7 @@ export default function IntegrationMonitorPage() {
     setResolveBusy(true);
     setResolveMessage('');
     try {
-      if (link.link_status === 'ambiguous') {
+      if (link.link_status === 'ambiguous' || link.link_status === 'suggested') {
         if (!resolveConfirmedBy.trim()) {
           setResolveMessage('Enter your name in "Confirmed by" first.');
           return;
@@ -392,14 +408,19 @@ export default function IntegrationMonitorPage() {
           {bootstrapState === 'connecting' && <Badge color="bg-gray-200 text-gray-700">⏳ Connecting…</Badge>}
           {bootstrapState === 'granted' && streamOpen && <Badge color="bg-green-100 text-green-800">● Live (SSE)</Badge>}
           {bootstrapState === 'granted' && !streamOpen && <Badge color="bg-yellow-100 text-yellow-800">○ Reconnecting…</Badge>}
-          {bootstrapState === 'denied' && (
+          {bootstrapState === 'denied' && bootstrapReason && (
             <div className="text-sm text-red-700">
-              <strong>Could not connect automatically.</strong> {bootstrapReason}
+              <strong>Could not connect.</strong> {bootstrapReason}
             </div>
           )}
           {streamError && <span className="text-sm text-amber-700">{streamError}</span>}
           {lastSnapshotAt && <span className="text-xs text-gray-400 ml-auto">Last snapshot: {new Date(lastSnapshotAt).toLocaleTimeString()}</span>}
         </div>
+
+        {bootstrapState === 'denied' && <AdminLoginForm reason={bootstrapReason} onLogin={handleLogin} />}
+
+        {bootstrapState === 'granted' && (
+        <>
 
         {/* Service status */}
         <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-8">
@@ -500,6 +521,16 @@ export default function IntegrationMonitorPage() {
           )}
           <div className="flex flex-wrap items-center gap-3">
             <label className="text-sm font-semibold text-gray-700">
+              Site:
+              <input
+                value={demoSite}
+                onChange={(e) => setDemoSite(e.target.value.trim().toLowerCase() || 'plb')}
+                placeholder="plb"
+                className="ml-2 w-20 border border-gray-300 rounded-lg px-2 py-1"
+                disabled={!demoAvailable}
+              />
+            </label>
+            <label className="text-sm font-semibold text-gray-700">
               Connector:
               <select
                 value={demoConnector}
@@ -519,8 +550,8 @@ export default function IntegrationMonitorPage() {
               disabled={!demoAvailable || demoBusy}
               onClick={() =>
                 runDemoAction(
-                  () => adminApi.post('/admin/demo/simulate', { connector: demoConnector, eventType: 'started' }),
-                  `started simulated on C${demoConnector}`
+                  () => adminApi.post('/admin/demo/simulate', { site: demoSite, connector: demoConnector, eventType: 'started' }),
+                  `started simulated on ${demoSite}/C${demoConnector}`
                 )
               }
               className="px-4 py-2 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700 transition disabled:opacity-40"
@@ -531,8 +562,8 @@ export default function IntegrationMonitorPage() {
               disabled={!demoAvailable || demoBusy}
               onClick={() =>
                 runDemoAction(
-                  () => adminApi.post('/admin/demo/simulate', { connector: demoConnector, eventType: 'issue', issueCode: demoIssueCode }),
-                  `issue (${demoIssueCode}) simulated on C${demoConnector}`
+                  () => adminApi.post('/admin/demo/simulate', { site: demoSite, connector: demoConnector, eventType: 'issue', issueCode: demoIssueCode }),
+                  `issue (${demoIssueCode}) simulated on ${demoSite}/C${demoConnector}`
                 )
               }
               className="px-4 py-2 bg-red-500 text-white rounded-lg font-semibold hover:bg-red-600 transition disabled:opacity-40"
@@ -550,8 +581,8 @@ export default function IntegrationMonitorPage() {
               disabled={!demoAvailable || demoBusy}
               onClick={() =>
                 runDemoAction(
-                  () => adminApi.post('/admin/demo/simulate', { connector: demoConnector, eventType: 'stopped' }),
-                  `stopped simulated on C${demoConnector}`
+                  () => adminApi.post('/admin/demo/simulate', { site: demoSite, connector: demoConnector, eventType: 'stopped' }),
+                  `stopped simulated on ${demoSite}/C${demoConnector}`
                 )
               }
               className="px-4 py-2 bg-gray-600 text-white rounded-lg font-semibold hover:bg-gray-700 transition disabled:opacity-40"
@@ -562,7 +593,7 @@ export default function IntegrationMonitorPage() {
               disabled={!demoAvailable || demoBusy}
               onClick={() =>
                 runDemoAction(
-                  () => adminApi.post('/admin/demo/simulate', { connector: demoConnector, repeat: true }),
+                  () => adminApi.post('/admin/demo/simulate', { site: demoSite, connector: demoConnector, repeat: true }),
                   `Last event repeated on C${demoConnector} (should be discarded as a duplicate)`
                 )
               }
@@ -633,7 +664,7 @@ export default function IntegrationMonitorPage() {
               {ocppEvents.map((e) => (
                 <tr key={e.id} className="border-t border-gray-100">
                   <td className="px-4 py-2">{new Date(e.event_ts).toLocaleString()}</td>
-                  <td className="px-4 py-2">C{e.connector_number ?? '?'}</td>
+                  <td className="px-4 py-2">{e.site ? `${e.site}/` : ''}C{e.connector_number ?? '?'}</td>
                   <td className="px-4 py-2 font-mono">{e.transaction_id}</td>
                   <td className="px-4 py-2">{eventTypeBadge(e.event_type)}</td>
                   <td className="px-4 py-2 font-mono text-xs text-gray-600">{e.issue_code || '—'}</td>
@@ -650,6 +681,54 @@ export default function IntegrationMonitorPage() {
                 <tr>
                   <td colSpan={6} className="px-4 py-6 text-center text-gray-400">
                     No events yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Correlations: every association must be confirmed manually before a user_event is generated */}
+        <div className="bg-white rounded-xl shadow-md border border-gray-200 mb-8 overflow-x-auto">
+          <h2 className="text-lg font-bold text-gray-900 px-5 pt-5 pb-2">Survey ↔ charging session correlations</h2>
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 text-gray-600 text-xs uppercase">
+              <tr>
+                <th className="px-4 py-2 text-left">Transaction ID</th>
+                <th className="px-4 py-2 text-left">Site / Connector</th>
+                <th className="px-4 py-2 text-left">Suggested survey</th>
+                <th className="px-4 py-2 text-left">Candidates</th>
+                <th className="px-4 py-2 text-left">Status</th>
+                <th className="px-4 py-2 text-left">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {correlationLinks.map((l) => (
+                <tr key={l.id} className="border-t border-gray-100">
+                  <td className="px-4 py-2 font-mono">{l.transaction_id}</td>
+                  <td className="px-4 py-2">{l.site ? `${l.site}/` : ''}C{l.charger_number}</td>
+                  <td className="px-4 py-2 font-mono text-xs">{l.trial_session_id || '—'}</td>
+                  <td className="px-4 py-2">{l.candidate_count}</td>
+                  <td className="px-4 py-2">
+                    {linkStatusBadge(l.link_status)}
+                    {l.confirmed_by && <span className="ml-2 text-xs text-gray-500">by {l.confirmed_by}</span>}
+                  </td>
+                  <td className="px-4 py-2">
+                    {(l.link_status === 'suggested' || l.link_status === 'ambiguous') && (
+                      <button
+                        onClick={() => openResolvePanel(l.transaction_id)}
+                        className="px-3 py-1 bg-amber-600 text-white rounded text-xs font-semibold hover:bg-amber-700 transition"
+                      >
+                        Review & confirm
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {correlationLinks.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-gray-400">
+                    No correlations yet.
                   </td>
                 </tr>
               )}
@@ -740,7 +819,7 @@ export default function IntegrationMonitorPage() {
           </table>
 
           {resolveTarget && (
-            <div className="m-5 p-4 bg-amber-50 border border-amber-300 rounded-lg">
+            <div id="resolve-panel" className="m-5 p-4 bg-amber-50 border border-amber-300 rounded-lg">
               <div className="flex items-center justify-between mb-2">
                 <h3 className="font-semibold text-amber-900">
                   Resolve correlation for transaction <span className="font-mono">{resolveTarget}</span>
@@ -767,7 +846,7 @@ export default function IntegrationMonitorPage() {
                       Correlation status: {linkStatusBadge(link.link_status)} (connector C{link.charger_number}, {link.candidate_count}{' '}
                       candidate survey(s) found at the time 'started' arrived)
                     </p>
-                    {link.link_status === 'ambiguous' && (
+                    {(link.link_status === 'ambiguous' || link.link_status === 'suggested') && (
                       <div className="flex flex-wrap items-center gap-2">
                         <input
                           placeholder="Confirmed by (your name)"
@@ -794,7 +873,7 @@ export default function IntegrationMonitorPage() {
                       onClick={confirmAndReconcile}
                       className="px-4 py-2 bg-amber-700 text-white rounded-lg font-semibold hover:bg-amber-800 transition disabled:opacity-40"
                     >
-                      {link.link_status === 'ambiguous' ? 'Confirm & send pending Welcome' : 'Retry sending pending Welcome'}
+                      {link.link_status === 'ambiguous' || link.link_status === 'suggested' ? 'Confirm association' : 'Retry sending pending Welcome'}
                     </button>
                   </div>
                 );
@@ -803,6 +882,8 @@ export default function IntegrationMonitorPage() {
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
     </div>
   );

@@ -35,10 +35,11 @@ services:
     depends_on:
       - mosquitto-local
 
-  # Integration Monitor's automatic local session (no need to paste a token by hand). Only here.
+  # Optional passwordless admin session for local demos. OFF by default (real login is used); opt in
+  # with `ADMIN_LOCAL_AUTO_LOGIN=true` in .env or the shell. Only works for a browser on this machine.
   backend:
     environment:
-      ADMIN_LOCAL_AUTO_LOGIN: "true"
+      ADMIN_LOCAL_AUTO_LOGIN: ${ADMIN_LOCAL_AUTO_LOGIN:-false}
 
   # Mailpit: SMTP server + web test viewer, EXCLUSIVE to LOCAL DEMO. Never real
   # credentials, never sends outside this local environment (Mailpit captures everything, forwards nothing).

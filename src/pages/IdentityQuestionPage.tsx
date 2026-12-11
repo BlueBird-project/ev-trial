@@ -178,7 +178,7 @@ export default function IdentityQuestionPage() {
                           className={`mb-1.5 text-[10px] font-bold tracking-[0.18em] ${
                             isGrowth ? 'text-[#76b7e8]' : 'text-[#84a3de]'
                           }`}
-                        >53 
+                        >
                           {option.label}
                         </p>
 

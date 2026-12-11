@@ -142,6 +142,7 @@ function createMqttBridgeClient() {
 
     logger.info('OCPP event received', {
       topic,
+      site: result.site,
       connectorNumber: result.connectorNumber,
       sessionId: result.sessionId,
       eventType: result.eventType,
@@ -159,6 +160,7 @@ function createMqttBridgeClient() {
     forwardOcppEvent({
       schemaVersion: result.schemaVersion,
       sessionOcppId: result.sessionId,
+      site: result.site,
       connectorNumber: result.connectorNumber,
       eventType: result.eventType,
       transactionId: result.transactionId,

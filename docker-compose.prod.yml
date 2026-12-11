@@ -1,0 +1,33 @@
+# Production frontend build (Phase 5, Jorit 2026-12-09): replaces the Vite DEV server
+# (docker-compose.yml's default `frontend` service, used for local development with HMR) with a
+# real `vite build` served as static files via nginx. Local development is UNCHANGED: this file
+# is only applied when explicitly requested.
+#
+# Usage (typically combined with docker-compose.https.yml for a real deployment):
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml [-f docker-compose.https.yml] up -d --build
+#
+# Uses the Compose Specification `!reset`/`!override` merge tags (Docker Compose v2.24+) to fully
+# replace the dev-only `volumes`/`environment`/`ports` from the base file, instead of merging with
+# them (the base file's bind-mount of the whole repo and Vite-only env vars make no sense here).
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    # Distinct image tag/name: without this, building the prod image overwrites the same
+    # `ev-trial-demo-frontend:latest` tag used by the dev Vite container (docker-compose.yml), so
+    # simply recreating the "dev" frontend afterwards (without --build) would silently keep
+    # running the production nginx image instead. Found during verification (2026-12-10).
+    image: ev-trial-demo-frontend-prod
+    environment: !reset {}
+    volumes: !reset []
+    # Exposed directly on 8080 for deployments without a reverse proxy. When combined with
+    # docker-compose.https.yml, remove/comment this `ports:` block too (Caddy reaches the
+    # frontend over the internal Docker network and is the only one that should be public).
+    ports: !override
+      - "8080:80"
+
+  # Production never allows the passwordless local admin session, whatever .env or other overlays say.
+  backend:
+    environment:
+      ADMIN_LOCAL_AUTO_LOGIN: "false"

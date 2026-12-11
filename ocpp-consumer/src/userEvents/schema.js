@@ -1,13 +1,22 @@
-// Schema of the `user_events` publication contract (official, confirmed by Jorit).
+// Schema of the `user_events` publication contract (confirmed by Jorit, updated 2026-12-09).
 // Documented fields: v, id, ts, transaction_id, skip, group, identity, framing, flex, soc, capacity.
-// IMPORTANT NOTE: the exact requiredness of each optional field (skip/group/identity/framing/soc/capacity)
-// has NOT been confirmed by Jorit in the text received so far. This implementation explicitly and
-// provisionally assumes they are optional (nullable) except for v/id/ts/transaction_id/flex. If Jorit
-// confirms a different requiredness rule, only REQUIRED_FIELDS/OPTIONAL_FIELDS below need to be adjusted.
-const REQUIRED_FIELDS = ['v', 'id', 'ts', 'transaction_id', 'flex'];
-const OPTIONAL_FIELDS = ['skip', 'group', 'identity', 'framing', 'soc', 'capacity'];
+// `id` must be `<site>_cs_c<n>_ui_event`, exactly matching the final segment of the publish topic
+// (`bluebird/<site>/user_events/ui/<site>_cs_c<n>_ui_event`) — this is a correction from the
+// earlier assumption that `id` reused the `_session` suffix from the incoming OCPP contract.
+//
+// Conditional fields (2026-12-09): when `skip === true`, `flex`/`group`/`identity`/`framing` must
+// be COMPLETELY ABSENT from the payload (not null, not omitted-but-present-as-null: simply not a
+// key at all). When `skip` is false/absent, `flex` is required and the others are optional, each
+// validated against the known EWH vocabulary (identity/group/framing enums below).
+const REQUIRED_FIELDS = ['v', 'id', 'ts', 'transaction_id'];
+const OPTIONAL_FIELDS = ['skip', 'group', 'identity', 'framing', 'flex', 'soc', 'capacity'];
 const FLEX_VALUES = ['noflex', 'flex_12h', 'flex_24h'];
-const SESSION_ID_REGEX = /^plb_cs_c([1-4])_session$/;
+const IDENTITY_VALUES = ['growth', 'safety'];
+const GROUP_VALUES = ['control', 'green_assigned', 'tech_assigned'];
+const FRAMING_VALUES = ['promotion', 'prevention'];
+// Site is a free label (not an enum in the DB), but the outgoing id must still follow the exact
+// `<site>_cs_c<n>_ui_event` shape so it matches the topic's final segment.
+const SESSION_ID_REGEX = /^([a-z0-9]+)_cs_c(\d+)_ui_event$/;
 
 function validateUserEvent(payload) {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
@@ -38,21 +47,34 @@ function validateUserEvent(payload) {
     // to keep consistency between both sides of the contract.
     return { valid: false, reason: 'invalid_transaction_id' };
   }
-  if (!FLEX_VALUES.includes(payload.flex)) {
-    return { valid: false, reason: 'invalid_flex' };
-  }
   if (payload.skip !== undefined && typeof payload.skip !== 'boolean') {
     return { valid: false, reason: 'invalid_skip' };
   }
-  if (payload.group !== undefined && payload.group !== null && typeof payload.group !== 'string') {
-    return { valid: false, reason: 'invalid_group' };
+
+  const isSkip = payload.skip === true;
+
+  if (isSkip) {
+    // When skip=true, flex/group/identity/framing must be completely absent (Jorit, 2026-12-09).
+    for (const field of ['flex', 'group', 'identity', 'framing']) {
+      if (payload[field] !== undefined) {
+        return { valid: false, reason: `unexpected_field_with_skip:${field}` };
+      }
+    }
+  } else {
+    if (!FLEX_VALUES.includes(payload.flex)) {
+      return { valid: false, reason: 'invalid_flex' };
+    }
+    if (payload.group !== undefined && payload.group !== null && !GROUP_VALUES.includes(payload.group)) {
+      return { valid: false, reason: 'invalid_group' };
+    }
+    if (payload.identity !== undefined && payload.identity !== null && !IDENTITY_VALUES.includes(payload.identity)) {
+      return { valid: false, reason: 'invalid_identity' };
+    }
+    if (payload.framing !== undefined && payload.framing !== null && !FRAMING_VALUES.includes(payload.framing)) {
+      return { valid: false, reason: 'invalid_framing' };
+    }
   }
-  if (payload.identity !== undefined && payload.identity !== null && typeof payload.identity !== 'string') {
-    return { valid: false, reason: 'invalid_identity' };
-  }
-  if (payload.framing !== undefined && payload.framing !== null && typeof payload.framing !== 'string') {
-    return { valid: false, reason: 'invalid_framing' };
-  }
+
   if (payload.soc !== undefined && payload.soc !== null && typeof payload.soc !== 'number') {
     return { valid: false, reason: 'invalid_soc' };
   }
@@ -63,4 +85,13 @@ function validateUserEvent(payload) {
   return { valid: true };
 }
 
-module.exports = { validateUserEvent, REQUIRED_FIELDS, OPTIONAL_FIELDS, FLEX_VALUES, SESSION_ID_REGEX };
+module.exports = {
+  validateUserEvent,
+  REQUIRED_FIELDS,
+  OPTIONAL_FIELDS,
+  FLEX_VALUES,
+  IDENTITY_VALUES,
+  GROUP_VALUES,
+  FRAMING_VALUES,
+  SESSION_ID_REGEX,
+};

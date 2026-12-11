@@ -6,6 +6,7 @@ const pool = require('./db');
 const { persistEvent } = require('./persistence');
 const state = require('./state');
 const { createAdminServer } = require('./adminServer');
+const { startRealPublisher } = require('./userEvents/realPublisher');
 
 function markHealthy() {
   try {
@@ -127,3 +128,4 @@ process.on('SIGTERM', () => {
 });
 
 start();
+startRealPublisher();
